@@ -100,7 +100,7 @@ jobs:
 
     - name: Download artifact from build workflow
       # runs on pull requests too, so a bump of this action gets a real run
-      uses: dawidd6/action-download-artifact@v27
+      uses: dawidd6/action-download-artifact@v28
       with:
         allow_forks: false
         branch: main
