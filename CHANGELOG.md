@@ -2,7 +2,7 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
-## Unreleased
+## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer
   2.x and 3.x releases. The tests start with 2.28.6 and 3.0.2.
@@ -41,9 +41,10 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   `qgis-full-free` set installs it), every Add form refused a new name with
   "GeoServer answered with something that is not its REST API": GeoServer's
   text answer for a missing resource was read as a broken one.
-- **Fixed.** The datastore form took a workspace name with a '/', '?', '#'
-  or '%', which the paths cannot carry; it is refused like a store name. A
-  server whose version document has one entry connects.
+- **Fixed.** The datastore form took a workspace name with a slash, a
+  question mark, a hash or a percent sign, which the paths cannot carry; it
+  is refused like a store name. A server whose version document has one
+  entry connects.
 - **Changed.** The Layers tab reads a workspace's WMTS stores once per
   listing, not once per cascaded WMTS layer on the page.
 - **Fixed.** A style applied from GeoServer could name a file of your
