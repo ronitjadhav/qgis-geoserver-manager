@@ -56,6 +56,9 @@ For a tag `X.Y.Z`, which must be SemVer:
    would.
    Put no `###` heading in an entry. qgis-plugin-ci ends the entry at the
    first one, and drops the text after it.
+   Put no `%` in an entry either: write "percent". The entry goes into
+   `metadata.txt`, and plugins.qgis.org stops at that character when it reads
+   the file: it refuses the upload. A unit test checks both files for it.
 2. Set `version=X.Y.Z` in `geoserver_manager/metadata.txt`. Keep
    `experimental=False`. A pre-release tag, such as `1.1.0-beta1`, makes
    qgis-plugin-ci publish that version as experimental.
