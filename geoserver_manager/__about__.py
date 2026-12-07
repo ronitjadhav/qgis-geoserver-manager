@@ -20,8 +20,6 @@ from pathlib import Path
 __all__: list = [
     "__author__",
     "__copyright__",
-    "__email__",
-    "__license__",
     "__summary__",
     "__title__",
     "__uri__",
@@ -62,38 +60,15 @@ __plugin_md__: dict = plugin_metadata_as_dict()
 
 __author__: str = __plugin_md__.get("general").get("author")
 __copyright__: str = "2026 - {0}, {1}".format(date.today().year, __author__)
-__email__: str = __plugin_md__.get("general").get("email")
-__icon_path__: Path = DIR_PLUGIN_ROOT.resolve() / __plugin_md__.get("general").get(
-    "icon"
-)
-__keywords__: list = [
-    t.strip()
-    for t in __plugin_md__.get("general").get("tags", "").split(",")
-    if t.strip()
-]
-__license__: str = "GPLv2+"
-__plugin_dependencies__ = [
-    dep.strip()
-    for dep in __plugin_md__.get("general").get("plugin_dependencies", "").split(",")
-    if dep.strip()
-]
 __summary__: str = "{}\n{}".format(
     __plugin_md__.get("general").get("description"),
     __plugin_md__.get("general").get("about"),
 )
 
 __title__: str = __plugin_md__.get("general").get("name")
-__title_clean__: str = "".join(e for e in __title__ if e.isalnum())
 
 __uri_homepage__: str = __plugin_md__.get("general").get("homepage")
-__uri_repository__: str = __plugin_md__.get("general").get("repository")
 __uri_tracker__: str = __plugin_md__.get("general").get("tracker")
-__uri__: str = __uri_repository__
+__uri__: str = __plugin_md__.get("general").get("repository")
 
 __version__: str = __plugin_md__.get("general").get("version")
-__version_info__: tuple = tuple(
-    [
-        int(num) if num.isdigit() else num
-        for num in __version__.replace("-", ".", 1).split(".")
-    ]
-)

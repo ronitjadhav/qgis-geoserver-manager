@@ -19,7 +19,6 @@ from qgis.core import QgsApplication, QgsAuthMethodConfig
 from qgis.testing import start_app, unittest
 
 # project
-from geoserver_manager.__about__ import __version__
 from geoserver_manager.toolbelt.preferences import (
     PREFIX_ENV_VARIABLE,
     PlgOptionsManager,
@@ -46,7 +45,6 @@ class TestPlgPreferences(unittest.TestCase):
     def test_the_defaults(self):
         settings = PlgSettingsStructure()
         self.assertIs(settings.debug_mode, False)
-        self.assertEqual(settings.version, __version__)
         # TLS verification defaults to on: nothing is silently insecure
         self.assertIs(settings.geoserver_verify_tls, True)
 

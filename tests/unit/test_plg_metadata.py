@@ -30,7 +30,6 @@ class TestPluginMetadata(unittest.TestCase):
     def test_the_metadata_is_found_and_its_versions_parse(self):
         self.assertTrue(__about__.PLG_METADATA_FILE.is_file())
         self.assertTrue(__about__.DIR_PLUGIN_ROOT.is_dir())
-        self.assertLessEqual(len(__about__.__title_clean__), len(__about__.__title__))
         parse(__about__.__version__)  # raises InvalidVersion if it is not one
 
         min_version_parsed = parse(

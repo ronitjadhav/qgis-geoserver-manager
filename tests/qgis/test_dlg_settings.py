@@ -66,7 +66,6 @@ class FakeSettings:
 
     def __init__(self):
         self.debug_mode = False
-        self.version = ""
         self.geoserver_verify_tls = True
         self.geoserver_url = "http://old.example.org/geoserver"
         self.geoserver_auth_cfg_id = ""
