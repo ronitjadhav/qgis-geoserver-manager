@@ -59,6 +59,20 @@ class TestPluginMetadata(unittest.TestCase):
         deps = __about__.__plugin_md__.get("general").get("plugin_dependencies")
         self.assertTrue(deps is None or all(dep.strip() for dep in deps.split(",")))
 
+    def test_no_percent_sign_reaches_plugins_qgis_org(self):
+        """The site reads metadata.txt with configparser's interpolation on.
+
+        A release writes the changelog into metadata.txt, and one "%" in it
+        made the site refuse the upload: "'%' must be followed by '%' or
+        '('". No build from main shows that, because the Unreleased section
+        is not packaged.
+        """
+        changelog = __about__.DIR_PLUGIN_ROOT.parent / "CHANGELOG.md"
+        for path in (changelog, __about__.PLG_METADATA_FILE):
+            lines = path.read_text(encoding="utf-8").splitlines()
+            found = [number for number, line in enumerate(lines, 1) if "%" in line]
+            self.assertEqual(found, [], f"{path.name}: write 'percent', not '%'")
+
 
 # ############################################################################
 # ####### Stand-alone run ########
