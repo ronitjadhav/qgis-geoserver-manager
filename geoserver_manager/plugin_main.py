@@ -14,6 +14,7 @@ from qgis.PyQt.QtCore import (
     QEvent,
     QLocale,
     QObject,
+    Qt,
     QTimer,
     QTranslator,
     QUrl,
@@ -317,6 +318,7 @@ class GeoServerManagerPlugin:
             dialog = self.main_dialog = GeoServerMainDialog(
                 self.iface.mainWindow(), self.iface
             )
+        dialog.setWindowState(dialog.windowState() & ~Qt.WindowState.WindowMinimized)
         if dialog.isVisible() and self._connected_as_saved(dialog, settings):
             # Open and connected as saved: the click brings it forward. It used
             # to reconnect and reload the tab, or refuse while an upload ran.

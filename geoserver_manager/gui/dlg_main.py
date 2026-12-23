@@ -19,7 +19,7 @@ from urllib.parse import urlparse
 
 import requests
 from qgis.core import Qgis, QgsApplication, QgsTask
-from qgis.gui import QgsMessageBar
+from qgis.gui import QgsMessageBar, QgsMessageBarItem
 from qgis.PyQt import sip, uic
 from qgis.PyQt.QtCore import (
     QByteArray,
@@ -44,6 +44,7 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QTableWidgetItem,
+    QTextBrowser,
     QWidget,
 )
 
@@ -278,17 +279,19 @@ class GeoServerMainDialog(
         self._status_kind = "neutral"  # re-applied when the theme changes
 
         uic.loadUi(Path(__file__).parent / "dlg_main.ui", self)
+        # Not a dialog of QGIS's window: that stays above the map for good.
+        self.setWindowFlags(Qt.WindowType.Window)
         # It shows the version the server gives: never markup.
         self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
         self.plg_settings = PlgOptionsManager()
 
-        # Inline message bar (sits above the splitter)
         self.message_bar = QgsMessageBar(self)
         self.message_bar.setSizePolicy(
             QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
         )
         self.message_bar_layout.insertWidget(0, self.message_bar)
 
+        self._problems = {}  # what is wrong -> its banner, see _tried_again
         self.splitter.setSizes([160, 740])
 
         self._icon_refresh_timer = QTimer(self)
@@ -536,19 +539,39 @@ class GeoServerMainDialog(
     # -- Messages (inline banners) -----------------------------------------
 
     def show_success_message(self, text):
-        self.message_bar.pushMessage(
-            self.tr("Success"), banner_html(text), Qgis.MessageLevel.Success, 5
-        )
+        self._push_banner(self.tr("Success"), text, Qgis.MessageLevel.Success, 5)
 
     def show_error_message(self, text):
-        self.message_bar.pushMessage(
-            self.tr("Error"), banner_html(text), Qgis.MessageLevel.Critical, 0
-        )
+        return self._push_banner(self.tr("Error"), text, Qgis.MessageLevel.Critical)
 
     def show_warning_message(self, text):
-        self.message_bar.pushMessage(
-            self.tr("Warning"), banner_html(text), Qgis.MessageLevel.Warning, 0
-        )
+        return self._push_banner(self.tr("Warning"), text, Qgis.MessageLevel.Warning)
+
+    def _push_banner(self, title, text, level, seconds=0):
+        """Show a message with all of its text, up to six lines. Returns its item."""
+        item = QgsMessageBarItem(title, banner_html(text), level, seconds)
+        self.message_bar.pushItem(item)
+        box = item.findChild(QTextBrowser)
+        if box is None:
+            return item
+        # QGIS caps the box at 1.75 lines, in its style sheet: the reason of a
+        # refused delete is on the second line.
+        box.setStyleSheet(re.sub(r"m(ax|in)-height:[^;]*;", "", box.styleSheet()))
+        line = box.fontMetrics().lineSpacing()
+
+        def fit(size):
+            box.setFixedHeight(max(2 * line, min(int(size.height()) + 6, 6 * line)))
+
+        box.document().documentLayout().documentSizeChanged.connect(fit)
+        fit(box.document().size())
+        return item
+
+    def _tried_again(self, what):
+        """Close the banner of a problem that is being tried again: errors stay
+        until closed, and this one hid the success that followed it."""
+        item = self._problems.pop(what, None)
+        if item in self.message_bar.items():
+            self.message_bar.popWidget(item)
 
     # -- Connection --------------------------------------------------------
 
@@ -572,7 +595,7 @@ class GeoServerMainDialog(
         """
         if not settings.has_credentials():
             self._set_status(self.tr("Not configured"), "error")
-            self.show_warning_message(
+            self._problems["connection"] = self.show_warning_message(
                 self.tr(
                     "GeoServer is not configured. Open Settings to add the URL, "
                     "user name and password."
@@ -601,7 +624,7 @@ class GeoServerMainDialog(
                     "authentication database: its master password was probably "
                     "declined. Open Settings and save them again."
                 )
-            self.show_error_message(message)
+            self._problems["connection"] = self.show_error_message(message)
             return None
 
         from geoservercloud import GeoServerCloud
@@ -746,6 +769,7 @@ class GeoServerMainDialog(
         """
         if self._refuse_while_writing():
             return
+        self._tried_again("connection")
         self._set_status(self.tr("Connecting…"), "busy")
         self.setWindowTitle(__title__)
         self._fill_profile_switcher()
@@ -777,7 +801,7 @@ class GeoServerMainDialog(
             if problem is not None:
                 status, message = problem
                 self._set_status(status, "error")
-                self.show_error_message(message)
+                self._problems["connection"] = self.show_error_message(message)
                 self.log(
                     f"Connection check failed: {status}",
                     log_level=Qgis.MessageLevel.Critical,
@@ -1679,7 +1703,7 @@ class GeoServerMainDialog(
                 continue
             btn = QPushButton(widget)
             btn.setProperty("resourceIcon", icon_name)
-            btn.setIcon(icon(icon_name, widget.palette()))
+            btn.setIcon(icon(icon_name, self.resultsTable.palette()))
             btn.setIconSize(QSize(20, 20))
             btn.setAccessibleName(label)
             btn.setAccessibleDescription(tooltip)
@@ -1728,7 +1752,9 @@ class GeoServerMainDialog(
             button.setAutoDefault(False)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.installEventFilter(self)
-            self._style_action_button(button, widget.palette(), selected=False)
+            self._style_action_button(
+                button, self.resultsTable.palette(), selected=False
+            )
         return widget
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt's own spelling)
@@ -2487,12 +2513,13 @@ class GeoServerMainDialog(
         forces the connection (a store's unpublished tables, coverages or
         remote layers); it runs in the worker behind the waiting box.
         """
+        self._tried_again(("store", name))
         try:
             self._wait_for(read)
         except Abandoned:
             return
         except Exception as error:  # the reason is what the user needs
-            self.show_warning_message(
+            self._problems["store", name] = self.show_warning_message(
                 self.tr(
                     "'{}' was saved, but GeoServer cannot read it: {} Check the "
                     "connection, the path and the password. The server log says "

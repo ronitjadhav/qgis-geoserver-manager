@@ -14,7 +14,7 @@ from unittest.mock import patch
 
 from qgis.core import Qgis, QgsLayerTreeModel, QgsProject, QgsVectorLayer
 from qgis.gui import QgsLayerTreeView
-from qgis.PyQt.QtCore import QCoreApplication, QEvent, QSize
+from qgis.PyQt.QtCore import QCoreApplication, QEvent, QSize, Qt
 from qgis.PyQt.QtGui import QColor, QIcon, QPalette
 from qgis.PyQt.QtWidgets import QApplication, QDialog, QMainWindow, QMenu
 from qgis.testing import start_app, unittest
@@ -761,6 +761,12 @@ class TestPluginWiring(unittest.TestCase):
 
             def isVisible(self):  # noqa: N802
                 return True
+
+            def windowState(self):  # noqa: N802
+                return Qt.WindowState.WindowMinimized | Qt.WindowState.WindowMaximized
+
+            def setWindowState(self, state):  # noqa: N802
+                assert state == Qt.WindowState.WindowMaximized, state
 
             def show(self):
                 calls.append("show")

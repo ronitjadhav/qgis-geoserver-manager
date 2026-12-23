@@ -717,6 +717,32 @@ class TestNarrowWindow(unittest.TestCase):
         self.addCleanup(dlg.close)
         self.assertFalse(dlg.navList.horizontalScrollBar().isVisible())
 
+    def test_no_button_is_cut_and_a_long_line_does_not_widen_the_window(self):
+        # At 700 px the Tile Cache tab cut two buttons, and the search box ran
+        # out of the window.
+        dlg = SyncDialog()
+        self.addCleanup(dlg.close)
+        dlg._setup_add_button("Add a Layer to the Cache", "", lambda: None)
+        dlg._setup_delete_selected_button(print, "Remove Selected from Cache")
+        dlg._setup_extra_button("Gridsets", "", lambda: None)
+        dlg.resize(1, 1)
+        dlg.show()
+        QApplication.processEvents()
+        for button in (dlg.btn_add, dlg.btn_delete_selected, dlg.btn_extra):
+            self.assertGreaterEqual(
+                button.width(), button.minimumSizeHint().width(), button.text()
+            )
+        right = dlg.searchBox.mapTo(dlg, dlg.searchBox.rect().topRight()).x()
+        self.assertLess(right, dlg.width())
+        width = dlg.width()
+        dlg._set_status("Connected: https://example.org/" + "a" * 200, "ok")
+        QApplication.processEvents()
+        self.assertEqual(dlg.width(), width)
+
+    def test_the_window_does_not_stay_above_qgis(self):
+        # As a dialog of QGIS's window it covered the map until it was closed.
+        self.assertEqual(SyncDialog().windowType(), Qt.WindowType.Window)
+
 
 class TestEnterInTheSearchBox(unittest.TestCase):
     def test_it_selects_the_first_match_at_once_not_the_add_form(self):

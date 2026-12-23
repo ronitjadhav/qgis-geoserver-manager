@@ -1316,16 +1316,84 @@ class TestBannersShowTheirTextAsWritten(unittest.TestCase):
 
     def test_errors_and_warnings_are_sticky_success_fades(self):
         """An error explains what to do; it must not vanish before it is read."""
-        durations = {}
-        self.dlg.message_bar.pushMessage = lambda title, text, level, duration: (
-            durations.__setitem__(title, duration)
-        )
         self.dlg.show_error_message("x")
         self.dlg.show_warning_message("y")
         self.dlg.show_success_message("z")
+        durations = {
+            item.title(): item.duration() for item in self.dlg.message_bar.items()
+        }
         self.assertEqual(durations["Error"], 0)
         self.assertEqual(durations["Warning"], 0)
         self.assertEqual(durations["Success"], 5)
+
+
+class TestTheMessageBar(unittest.TestCase):
+    def setUp(self):
+        self.dlg = SyncDialog()
+        self.dlg._setup_table(["Name", "Workspace"])
+        self.dlg._populate_rows([[f"ds{i:02d}", "topp"] for i in range(20)])
+        self.dlg.resize(900, 600)
+        self.dlg.show()
+        self.addCleanup(self.dlg.close)
+        QApplication.processEvents()
+        self.bar = self.dlg.message_bar
+
+    def test_a_message_moves_no_row(self):
+        """Every row moved down by one and a half rows, and back up when a
+        success faded: a click at that moment hit another row."""
+        table = self.dlg.resultsTable
+        row = table.visualItemRect(table.item(3, 0)).topLeft()
+        before = table.viewport().mapTo(self.dlg, row)
+        self.dlg.show_success_message("Layer added.")
+        QApplication.processEvents()
+        self.assertEqual(table.viewport().mapTo(self.dlg, row), before)
+
+    def test_a_message_shows_all_its_lines(self):
+        """QGIS shows 1.75 lines, and a refused delete has its reason on the
+        second one."""
+        reason = "a:b: HTTP 403: a layer group uses it, remove it there first. " * 2
+        self.dlg.show_error_message(f"These failed:\n{reason}")
+        for width in (900, 1300):
+            with self.subTest(width=width):
+                self.dlg.resize(width, 600)
+                QApplication.processEvents()
+                box = self.bar.currentItem().findChild(QTextEdit)
+                self.assertGreaterEqual(box.height(), box.document().size().height())
+        self.dlg.show_error_message("x " * 1500)
+        QApplication.processEvents()
+        box = self.bar.currentItem().findChild(QTextEdit)
+        self.assertLessEqual(box.height(), 6 * box.fontMetrics().lineSpacing())
+
+    def test_a_problem_that_is_solved_does_not_come_back(self):
+        """An error stays until closed. So the success of the next try stood
+        behind it, and it came back under a green "Connected"."""
+
+        def unreachable():
+            raise RuntimeError("HTTP 500: no route to host")
+
+        self.dlg.show_error_message("Another one")
+        self.dlg._warn_if_store_unreachable("pg", unreachable)
+        self.dlg._warn_if_store_unreachable("other", unreachable)
+        self.assertEqual(len(self.bar.items()), 3)
+        self.dlg._warn_if_store_unreachable("pg", lambda: None)
+        texts = [item.text() for item in self.bar.items()]
+        self.assertEqual(len(texts), 2, texts)
+        self.assertFalse(any("'pg'" in text for text in texts), texts)
+
+        self.dlg.plg_settings = FakePrefs(url="http://127.0.0.1:1/geoserver")
+        self.dlg._probe = lambda gs, url: ("Server unreachable", "Nothing answers.")
+        self.dlg.refresh_ui()
+        self.dlg.refresh_ui()
+        texts = [item.text() for item in self.bar.items()]
+        self.assertEqual(texts.count("Nothing answers."), 1, texts)
+        self.dlg._probe = lambda gs, url: None
+        self.dlg._fetch_version_label = lambda gs: "GeoServer 2.28.5"
+        self.dlg._restricted = lambda gs: False
+        self.dlg._on_nav_changed = lambda index: None
+        self.dlg.refresh_ui()
+        texts = [item.text() for item in self.bar.items()]
+        self.assertNotIn("Nothing answers.", texts)
+        self.assertIn("Another one", texts)
 
 
 class TestPartlySaved(unittest.TestCase):

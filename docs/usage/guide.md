@@ -20,6 +20,8 @@ The Layers tab of a connected dialog.
 - **Right column:** the actions of each row. Frequent actions are buttons.
   The other actions are in the **More** menu (or the **Actions** menu, when
   every action is in the menu).
+- **Under the table:** the messages. A success closes by itself. An error stays
+  until you close it, or until the same connection or store works.
 - **Bottom:** the page buttons, then **Refresh**, **Settings** and the
   connection status. With 2 or more saved connections, a list beside the
   status switches to another server and reloads the open tab.
