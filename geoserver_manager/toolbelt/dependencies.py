@@ -13,6 +13,9 @@ files in extras/ and add them to sys.path at plugin startup.
 import importlib
 import logging
 import sys
+import threading
+import time
+from types import SimpleNamespace
 
 # PyQGIS
 from qgis.core import Qgis
@@ -123,6 +126,44 @@ def widen_json_errors():
     )
 
 
+def keep_connections():
+    """Let the library's reads share their connections.
+
+    TODO(#1): row 73. RestClient calls requests.get, which opens a connection
+    for every request, and with HTTPS shakes hands each time. The adapters
+    hold the connections, so the reads of 4 seconds share them. Then a new set
+    starts: a server (Apache after 5 seconds) or a firewall can have dropped
+    an idle connection. A write opens its own, so none meets a dropped one.
+    """
+    import requests
+    from geoservercloud.services import restclient
+    from urllib3.exceptions import ProtocolError
+
+    kept, lock = {}, threading.Lock()
+
+    def get(url, **kwargs):
+        # A Session per read, as in requests.get: no cookie outlives its read.
+        session = requests.Session()
+        # Apart by verify: requests before 2.32 gave an unverified connection
+        # to a verified read. time.time: a suspend stops the monotonic clock.
+        verify, now = kwargs.get("verify"), time.time()
+        with lock:
+            made, adapters = kept.get(verify, (0, None))
+            if abs(now - made) > 4:
+                made, adapters = kept[verify] = (now, session.adapters)
+        session.adapters = adapters
+        try:
+            return session.get(url, **kwargs)
+        except requests.ConnectionError as error:
+            # Dropped just as it was used again: read on a connection of its own.
+            if not isinstance(error.args[0], ProtocolError):
+                raise
+            with requests.Session() as own:
+                return own.get(url, **kwargs)
+
+    restclient.requests = SimpleNamespace(**{**vars(requests), "get": get})
+
+
 def ensure_dependencies() -> bool:
     """Ensure geoservercloud is installed and importable.
 
@@ -166,6 +207,7 @@ def ensure_dependencies() -> bool:
     if _try_import():
         _report_resolved_version(logger)
         widen_json_errors()
+        keep_connections()
         return True
 
     logger(
@@ -179,6 +221,7 @@ def ensure_dependencies() -> bool:
     if _try_import(logger):
         _report_resolved_version(logger)
         widen_json_errors()
+        keep_connections()
         return True
 
     # 3. All methods failed

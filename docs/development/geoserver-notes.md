@@ -102,6 +102,11 @@ carries a `TODO(#1)` comment at the call site.
 - **Thread safety:** the REST methods are stateless `requests.*` calls and are safe to
   run through `_fan_out` (the datastore list does this). `self.wms` / `self.wmts` on
   the client are shared state. OWS calls must not be fanned out the same way.
+- **Connections** (row 73 of #1): the library opens one for every request. With HTTPS
+  that is a handshake each time: 80 of them for the Styles tab with 170 styles.
+  `keep_connections()` in `toolbelt/dependencies.py` lets reads share theirs for 4
+  seconds. Then new ones open, because Apache drops an idle connection after 5 seconds.
+  The next read would then fail (measured). A write always opens its own.
 - **File-based datastores** (row 30 of #1): the library's typed creators stop at
   PostGIS, JNDI and PMTiles. So the Shapefile, *Directory of spatial files (shapefiles)*
   and GeoPackage forms build their parameter map and go through the generic

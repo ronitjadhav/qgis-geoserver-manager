@@ -1,6 +1,9 @@
 #! python3  # noqa E265
 """ensure_dependencies on a Python the bundled library cannot run on."""
 
+import threading
+import time
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from unittest.mock import patch
 
 import requests
@@ -57,6 +60,56 @@ class TestRequestsWithSimplejson(unittest.TestCase):
                     ("No such workspace: 'x' found", 404),
                 )
         dependencies.widen_json_errors()  # back to the real class
+
+
+class TestKeptConnections(unittest.TestCase):
+    def setUp(self):
+        self.assertTrue(dependencies.ensure_dependencies())
+        from geoservercloud.services.restclient import RestClient
+
+        self.seen = seen = []  # (connection, cookie) of each request
+
+        class Handler(BaseHTTPRequestHandler):
+            protocol_version = "HTTP/1.1"
+
+            def do_GET(self):  # noqa: N802
+                known = self.client_address in [connection for connection, _ in seen]
+                seen.append((self.client_address, self.headers.get("Cookie")))
+                if known and self.path == "/dropped":
+                    self.close_connection = True
+                    return
+                self.send_response(200)
+                self.send_header("Set-Cookie", "user=admin")
+                self.send_header("Content-Length", "0")
+                self.end_headers()
+
+            do_PUT = do_GET
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        self.client = RestClient(f"http://127.0.0.1:{server.server_port}", ("u", "p"))
+
+    def test_reads_share_a_connection_for_four_seconds(self):
+        """Every read opened one, and with HTTPS shook hands for it."""
+        now = time.time
+        for method, later in (("get", 0), ("get", 1), ("put", 1), ("get", 9)):
+            with patch("time.time", lambda later=later: now() + later):
+                getattr(self.client, method)("/rest")
+        first, second, write, late = [connection for connection, _ in self.seen]
+        self.assertEqual(first, second)
+        self.assertNotEqual(first, write, "a write opens its own")
+        self.assertNotEqual(first, late, "a server can have dropped it by then")
+        self.assertEqual({cookie for _, cookie in self.seen}, {None})
+
+    def test_a_connection_dropped_meanwhile_fails_no_read(self):
+        self.client.get("/rest")
+        self.assertEqual(self.client.get("/dropped").status_code, 200)
+        self.assertEqual(len({connection for connection, _ in self.seen}), 2)
 
 
 if __name__ == "__main__":
