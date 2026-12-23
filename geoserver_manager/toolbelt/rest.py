@@ -33,15 +33,16 @@ def ows_exception(text):
     return " ".join(html.unescape(html.unescape(found.group(2))).split())
 
 
-def summarise_body(text, limit=300):
+def summarise_body(text):
     """One line of a response body, for a banner and a log line.
 
     GeoServer puts the reason in the body ("Unable to delete layer referenced
-    by layer group …"), so the first line is kept, cut at `limit`. A Tomcat
+    by layer group …"), so the first line is kept, cut at 300 characters. A Tomcat
     error page or a proxy's login page is markup that explains nothing: an
     HTML or XML body is reduced to its <title> when it has one, else to its
     text.
     """
+    limit = 300
     text = (text or "").strip()
     if not text:
         return ""

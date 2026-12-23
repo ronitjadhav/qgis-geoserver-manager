@@ -175,9 +175,6 @@ class _FetchTask(QgsTask):
         self._on_finished = on_finished
         self._result = None
         self._error = None
-        # Set by _cancel_load: tells "the user pressed Cancel" apart from
-        # "another load superseded this one".
-        self.user_cancelled = False
         # Set by _cancel_load for a load that a newer one replaced: that one
         # says nothing. Any other cancel (QGIS's task bar) says "cancelled".
         self.superseded = False
@@ -868,9 +865,7 @@ class GeoServerMainDialog(
 
     # -- Background loading ------------------------------------------------
 
-    def _run_in_task(
-        self, failure_message, work, on_success, on_cancel=None, busy_text=None
-    ):
+    def _run_in_task(self, failure_message, work, on_success, on_cancel=None):
         """Run work(task) off the GUI thread, then on_success(result) here.
 
         Only stateless REST reads belong in work: the client's wms / wmts
@@ -890,9 +885,7 @@ class GeoServerMainDialog(
                 # read "Nothing here yet", as if the server had nothing.
                 self._say_load_cancelled()
 
-        self._launch_task(
-            "_task", failure_message, work, on_success, cancelled, busy_text=busy_text
-        )
+        self._launch_task("_task", failure_message, work, on_success, cancelled)
 
     def _run_quietly(self, failure_message, work, on_success):
         """Run work(task) in a slot of its own, without the table's loading state.
@@ -969,11 +962,6 @@ class GeoServerMainDialog(
             if getattr(self, slot) is not task:
                 # A newer task took over the slot: that one owns the table and
                 # the Cancel button now.
-                if slot == "_upload" and error is not None:
-                    self.log(
-                        f"{failure_message}: {self._logged_error(error)}",
-                        log_level=Qgis.MessageLevel.Critical,
-                    )
                 return
             # Free the slot even when the dialog is closing. A slot left
             # occupied is what kept a reopened dialog on "Cancel" for good.
@@ -1085,12 +1073,10 @@ class GeoServerMainDialog(
         for slot in ("_upload", "_delete"):
             running = getattr(self, slot)
             if user and running is not None:
-                running.user_cancelled = True
                 running.cancel()
                 return
         task = self._task
         if task is not None:
-            task.user_cancelled = user
             task.superseded = not user
             if user:
                 # cancel() only sets a flag, which the worker reads between
