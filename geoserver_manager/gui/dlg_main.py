@@ -46,6 +46,7 @@ from qgis.PyQt.QtWidgets import (
     QTableWidgetItem,
     QWidget,
 )
+from urllib3.exceptions import ProtocolError
 
 from geoserver_manager.__about__ import __title__
 from geoserver_manager.gui.icons import icon
@@ -2051,6 +2052,9 @@ class GeoServerMainDialog(
                 "GeoServer answered with something that is not its REST API "
                 "(a sign-in page?)",
             )
+        problem = GeoServerMainDialog._network_problem(error)
+        if problem:
+            return problem
         response = getattr(error, "response", None)
         # QGIS 4.2 writes a label expression as SLD functions under its own names.
         unknown = _UNKNOWN_FUNCTION.search(getattr(response, "text", "") or str(error))
@@ -2069,19 +2073,60 @@ class GeoServerMainDialog(
             # "HTTP 500: the reason", not "500 Server Error:  for url: <the
             # whole request URL>": the URL is noise in a banner, and the log
             # line carries the same text.
-            return f"HTTP {status}: {summary}" if summary else f"HTTP {status}"
+            text = f"HTTP {status}: {summary}" if summary else f"HTTP {status}"
+            advice = GeoServerMainDialog._advice(status)
+            return f"{text}. {advice}" if advice else text
         if summary and summary not in str(error):
             return f"{error}: {summary}"
-        return GeoServerMainDialog._network_problem(error) or str(error)
+        return str(error)
+
+    @staticmethod
+    def _advice(status):
+        """What to do about an answer of the web server in front of GeoServer,
+        whose page says "413 Request Entity Too Large" and no more; else ""."""
+        translate = QCoreApplication.translate
+        if status == 413:
+            return translate(
+                "GeoServerMainDialog",
+                "The web server in front of GeoServer does not accept an upload of "
+                "this size. Ask its administrator for a higher limit.",
+            )
+        if status in (502, 503, 504):
+            return translate(
+                "GeoServerMainDialog",
+                "The web server in front of GeoServer does not reach it. GeoServer "
+                "is stopped, busy or still starting. Try again in a few minutes.",
+            )
+        return ""
+
+    @staticmethod
+    def _answer_lost(error):
+        """Whether a write went out and only its answer is missing. The change
+        may be there, and a second try then says "already exists"."""
+        method = getattr(getattr(error, "request", None), "method", None)
+        if method in (None, "GET"):
+            return False
+        cause = error.args[0] if error.args else None
+        return (
+            isinstance(error, requests.exceptions.ReadTimeout)
+            or isinstance(cause, ProtocolError)
+            or getattr(error.response, "status_code", None) == 504
+        )
 
     @staticmethod
     def _network_problem(error):
-        """A request that never reached GeoServer, said in the user's language,
-        or None. urllib3's own words ("HTTPConnectionPool(host=…): Max
+        """A request that got no answer, said in the user's language, or
+        None. urllib3's own words ("HTTPConnectionPool(host=…): Max
         retries exceeded…") cannot be translated, and the connection check
         words the same cases."""
         exceptions = requests.exceptions
         translate = QCoreApplication.translate
+        if GeoServerMainDialog._answer_lost(error):
+            return translate(
+                "GeoServerMainDialog",
+                "The answer of GeoServer did not arrive. It may have made the change "
+                "all the same: refresh the list before you try again.",
+            )
         # Timeout first: a connect timeout is a ConnectionError too.
         if isinstance(error, exceptions.Timeout):
             return translate(
