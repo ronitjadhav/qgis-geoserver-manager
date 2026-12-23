@@ -64,18 +64,16 @@ carries a `TODO(#1)` comment at the call site.
   (no `delete_coverage()` upstream). A cascaded layer goes through the Cascaded
   Stores tab's helpers. All of them are reached on the shared dialog class.
   *Add to QGIS* offers WFS for VECTOR only.
-- **Legend and browser preview** (rows 39–40 of #1): `get_legend_graphic()` is a plain
-  GET through the REST client, stateless, so worker-safe. But it returns the raw
-  `Response`. An OGC exception is **HTTP 200 with an XML body**, so the content type
-  decides, and it runs with the client's 120 s timeout. GetLegendGraphic needs a
-  `LAYER` even for a stored style, and **of the style's kind** (measured on 2.28.5).
-  A raster style drawn with a vector layer is a blank 20x20 image. A vector style
-  drawn with a raster layer is a ServiceException "we need a RasterSymbolizer". So
-  for an SLD with a `RasterSymbolizer`, `tab_styles.py` takes the first coverage of
-  `/rest/workspaces/{ws}/coverages.json`. Otherwise it takes the first feature type
-  of `…/featuretypes.json`: a workspace's resources across its stores, names **bare**,
-  which it qualifies. The library lists them per store only. It tries the style's
-  own workspace first, and explains in the `image` field when there is none. The
+- **Legend and browser preview** (rows 39 and 40 of #1): GetLegendGraphic needs no layer
+  for a stored style. With `strict=false` GeoServer draws it from `style` alone, for
+  vector and raster styles alike. The bytes are the ones it sends with a layer
+  (measured on 2.27.6, 2.28.5 and 3.0.2). `get_legend_graphic()` wants a layer,
+  so `tab_styles.py` asks through `_raw_rest`. It used the first layer of the
+  workspace before: with that layer's database down, every legend was a Java error
+  after 25 s. One case still differs. A style can name a graphic of its own
+  (`legend.onlineResource`), and GeoServer sends that one with a layer only. So the
+  tab reads the file beside the style, and shows an address as text. An OGC exception
+  is **HTTP 200 with an XML body**, so the content type decides. The
   legend lands through `_run_quietly`, in its own task slot, so it neither supersedes
   a load nor turns Refresh into Cancel. It lands into a modal dialog that may already
   be closed, so the landing checks `finished` and `sip.isdeleted` first. The Styles
@@ -98,7 +96,15 @@ carries a `TODO(#1)` comment at the call site.
   the preview to that project's CRS and extent, where identify missed, and a save
   wrote a nameless `<mapcanvas>` into the .qgs. PyQt cannot disconnect a connection
   QGIS made in C++ ("disconnect() failed", measured), so the dialog connects after the
-  canvas and undoes both.
+  canvas and undoes both. When GeoServer refuses a GetMap, the render reports no error
+  and the map is white. QGIS writes the answer into its message log only, with the URL
+  of the request, so the dialog listens there for its own layer. QGIS 4.2 sends these
+  messages through `messageReceivedWithFormat` instead of `messageReceived`. The URL is
+  decoded in part: a space stays a space, an ampersand is `%26`. When QGIS cannot
+  load a layer, it says "Cannot calculate extent" whatever the reason. It can be a
+  disabled layer, a table that is gone or a wrong password of the store. One GetMap of
+  a single pixel gives GeoServer's words for it. In the source of a WMS or WMTS layer, a bare `&` ends the
+  name, so `_layer_uri` escapes it.
 - **Thread safety:** the REST methods are stateless `requests.*` calls and are safe to
   run through `_fan_out` (the datastore list does this). `self.wms` / `self.wmts` on
   the client are shared state. OWS calls must not be fanned out the same way.

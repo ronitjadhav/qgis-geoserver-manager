@@ -10,7 +10,15 @@ identify the point, which for a WMS layer is a GetFeatureInfo request; QGIS
 already knows how to send it, so the plugin does not hand-roll the URL.
 """
 
-from qgis.core import Qgis, QgsCoordinateReferenceSystem, QgsProject, QgsRectangle
+from urllib.parse import unquote
+
+from qgis.core import (
+    Qgis,
+    QgsApplication,
+    QgsCoordinateReferenceSystem,
+    QgsProject,
+    QgsRectangle,
+)
 from qgis.gui import QgsMapCanvas, QgsMapTool
 from qgis.PyQt.QtCore import QCoreApplication, Qt
 from qgis.PyQt.QtGui import QCursor
@@ -24,7 +32,7 @@ from qgis.PyQt.QtWidgets import (
 )
 
 from geoserver_manager.gui.theme import status_colour
-from geoserver_manager.toolbelt.rest import summarise_body
+from geoserver_manager.toolbelt.rest import ows_exception, summarise_body
 
 WORLD = (-180.0, -90.0, 180.0, 90.0)
 # A press and release closer than this is a click; further apart is a drag.
@@ -95,9 +103,10 @@ class LayerPreviewDialog(QDialog):
         in the window instead of a map.
     :param bbox: (minx, miny, maxx, maxy) in EPSG:4326 to open on, or None
         for the world.
+    :param reason: GeoServer's words for a layer QGIS could not load.
     """
 
-    def __init__(self, title, layer, bbox=None, parent=None):
+    def __init__(self, title, layer, bbox=None, parent=None, reason=""):
         super().__init__(parent)
         self.setWindowTitle(self.tr("Preview: {}").format(title))
         # A window of its own: not modal, so the main dialog's loads and
@@ -106,6 +115,8 @@ class LayerPreviewDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(900, 600)
         self.layer = layer
+        self._title = title
+        self._refused = False  # by GeoServer, the map request of this render
 
         self.message = QLabel(self)
         self.message.setWordWrap(True)
@@ -134,15 +145,45 @@ class LayerPreviewDialog(QDialog):
         splitter.setStretchFactor(1, 1)
         layout = QVBoxLayout(self)
         layout.addWidget(self.message)
-        layout.addWidget(splitter)
+        layout.addWidget(splitter, 1)  # a long reason took half of the window
 
         if layer.isValid():
             self.canvas.setLayers([layer])
             self.canvas.setExtent(self._view)
             self.canvas.setMapTool(_ClickOrPanTool(self.canvas, self.identify))
+            log = QgsApplication.messageLog()
+            # QGIS 4.2 sends its messages through a signal of another name.
+            getattr(log, "messageReceivedWithFormat", log.messageReceived).connect(
+                self._on_logged
+            )
+            self.canvas.renderStarting.connect(self._on_render_started)
+            self.canvas.mapCanvasRefreshed.connect(self._on_rendered)
             self.canvas.refresh()
         else:
-            self._say(self.tr("The layer did not load: {}").format(load_error(layer)))
+            self._say(
+                self.tr("The layer did not load: {}").format(
+                    reason or load_error(layer)
+                )
+            )
+
+    def _on_render_started(self):
+        self._refused = False
+
+    def _on_logged(self, text, *_tag_and_level):
+        """Say why the map stays white. QGIS writes GeoServer's answer to a map
+        request into its log only."""
+        workspace, _, name = self._title.rpartition(":")
+        request = unquote(text)  # QGIS writes "a b" as it is, "a&b" as "a%26b"
+        ours = f"{workspace}/ows?" in request and f"LAYERS={name}&" in request
+        reason = ows_exception(text) if ours else ""
+        if reason:
+            self._refused = True
+            self._say(reason)
+
+    def _on_rendered(self):
+        """The map draws again: the layer was repaired meanwhile."""
+        if not self._refused:
+            self.message.hide()
 
     @staticmethod
     def extent_for(bbox):

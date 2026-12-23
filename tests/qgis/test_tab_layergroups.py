@@ -1125,9 +1125,9 @@ class TestPreviewInBrowser(unittest.TestCase):
         self.dlg._group_detail = no_read
         with (
             patch.object(
-                tab_layergroups,
+                tab_layers,
                 "LayerPreviewDialog",
-                lambda name, layer, bbox, parent: opened.append((name, bbox))
+                lambda name, layer, bbox, **_: opened.append((name, bbox))
                 or type("D", (), {"show": lambda inner: None})(),
             ),
             patch.object(tab_layers, "QgsRasterLayer", lambda *args: Layer()),

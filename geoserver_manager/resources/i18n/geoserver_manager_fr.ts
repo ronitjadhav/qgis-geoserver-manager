@@ -5161,14 +5161,9 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
         <translation>GeoServer n'a renvoyé aucune image</translation>
     </message>
     <message>
-        <location filename="../../gui/tab_styles.py" line="702" />
-        <source>No raster layer to draw this raster style's legend with. GetLegendGraphic needs one.</source>
-        <translation>Aucune couche raster pour dessiner la légende de ce style raster. GetLegendGraphic en nécessite une.</translation>
-    </message>
-    <message>
-        <location filename="../../gui/tab_styles.py" line="708" />
-        <source>No vector layer to draw the legend with. GetLegendGraphic needs one.</source>
-        <translation>Aucune couche vecteur pour dessiner la légende. GetLegendGraphic en nécessite une.</translation>
+        <location filename="../../gui/tab_styles.py" line="682" />
+        <source>The legend of this style is the image {}</source>
+        <translation>La légende de ce style est l'image {}</translation>
     </message>
     <message>
         <location filename="../../gui/tab_styles.py" line="716" />
