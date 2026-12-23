@@ -2006,9 +2006,9 @@
         <translation>Es läuft bereits ein Hochladen. Warten Sie darauf oder brechen Sie es ab.</translation>
     </message>
     <message>
-        <location filename="../../gui/dlg_main.py" line="2767" />
-        <source>Upload of '{name}' cancelled: GeoServer kept the {kind} and its layer, but had already removed their data file. Upload it again with Replace ticked, or delete the {kind}.</source>
-        <translation>Hochladen von '{name}' abgebrochen: GeoServer hat den {kind} und seinen Layer behalten, aber ihre Datendatei bereits entfernt. Laden Sie die Datei erneut mit aktiviertem „Ersetzen“ hoch, oder löschen Sie den {kind}.</translation>
+        <location filename="../../gui/dlg_main.py" line="2768" />
+        <source>Upload of '{name}' cancelled: GeoServer kept the {kind} and its layer, but may have removed their data file. If the layer no longer works, upload it again with Replace ticked, or delete the {kind}.</source>
+        <translation>Hochladen von '{name}' abgebrochen: GeoServer hat den {kind} und seinen Layer behalten, aber vielleicht ihre Datendatei entfernt. Wenn der Layer nicht mehr funktioniert, laden Sie ihn erneut mit aktiviertem „Ersetzen“ hoch, oder löschen Sie den {kind}.</translation>
     </message>
     <message>
         <location filename="../../gui/dlg_main.py" line="2773" />
@@ -2274,6 +2274,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <location filename="../../gui/tab_gwc.py" line="539" />
         <source>'{}' is cached already.</source>
         <translation>'{}' wird bereits gecacht.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/tab_gwc.py" line="598" />
+        <source>Failed to truncate the tile cache of '{}': {}</source>
+        <translation>Der Kachel-Cache von '{}' konnte nicht geleert werden: {}</translation>
     </message>
     <message>
         <location filename="../../gui/tab_gwc.py" line="1015" />
@@ -3465,6 +3470,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <location filename="../../gui/tab_layers_publish.py" line="792" />
         <source>Layer '{}' published. Style '{}' already existed, so it stays as it is, not assigned to the layer.</source>
         <translation>Layer '{}' publiziert. Stil '{}' war bereits vorhanden. Er bleibt daher unverändert und wird dem Layer nicht zugewiesen.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers_publish.py" line="854" />
+        <source>WFS clients such as QGIS cannot read layer '{}' with these field names: {}. Rename them in QGIS (a to z, digits and _, a letter first), then publish again with Replace ticked.</source>
+        <translation>WFS-Clients wie QGIS können den Layer '{}' mit diesen Feldnamen nicht lesen: {}. Benennen Sie sie in QGIS um (a bis z, Ziffern und _, ein Buchstabe zuerst), und publizieren Sie dann erneut mit aktiviertem „Ersetzen“.</translation>
     </message>
     <message>
         <location filename="../../gui/tab_layers_publish.py" line="819" />

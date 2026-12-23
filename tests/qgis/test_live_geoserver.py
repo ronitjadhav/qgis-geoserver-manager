@@ -18,12 +18,20 @@ from the server. Server-wide settings it changes are restored.
 """
 
 import os
+import tempfile
 import time
 from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import requests
-from qgis.core import QgsProject
+from qgis.core import (
+    QgsFeature,
+    QgsGeometry,
+    QgsProject,
+    QgsRasterLayer,
+    QgsRectangle,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QSpinBox
 from qgis.testing import start_app, unittest
 
@@ -111,6 +119,35 @@ def fill(form, values):
             form.set_values({key: value})
 
 
+def box_layer(west, field="kind"):
+    """A memory layer with one box in the western half of the world."""
+    layer = QgsVectorLayer(
+        f"Polygon?crs=EPSG:4326&field={field}:string", "Live boxes", "memory"
+    )
+    box = QgsFeature(layer.fields())
+    box.setGeometry(QgsGeometry.fromRect(QgsRectangle(west, -80, west + 45, 80)))
+    box.setAttributes(["a value"])  # GeoServer leaves an empty one out of the GML
+    layer.dataProvider().addFeature(box)
+    return layer
+
+
+def relief_layer(west, folder):
+    """A GeoTIFF of the world, 45 degrees a pixel, bright from `west` on."""
+    from osgeo import gdal, osr
+
+    gdal.UseExceptions()
+    path = os.path.join(folder, f"relief{west}.tif")
+    dataset = gdal.GetDriverByName("GTiff").Create(path, 8, 4, 1, gdal.GDT_Byte)
+    dataset.SetGeoTransform((-180, 45, 0, 90, 0, -45))
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    dataset.SetProjection(srs.ExportToWkt())
+    dataset.GetRasterBand(1).Fill(40)
+    dataset.GetRasterBand(1).WriteRaster((west + 180) // 45, 0, 1, 4, b"\xfa" * 4)
+    dataset = None  # writes the file
+    return QgsRasterLayer(path, "Live relief")
+
+
 class Forms:
     """What the forms showed when they opened, and why one refused its Save."""
 
@@ -192,6 +229,8 @@ class TestLiveGeoServer(unittest.TestCase):
             cls.rest(
                 "delete", f"workspaces/{WS}", params={"recurse": "true"}, accept=404
             )
+            if not cls.dlg.gs_cloud:  # GeoServer keeps the files publish() sent
+                cls.rest("delete", f"resource/data/{WS}", accept=404)
             cls.drop_gridset()
             for path, settings in cls.server.items():
                 cls.rest("put", path, json=settings)
@@ -743,15 +782,19 @@ class TestLiveGeoServer(unittest.TestCase):
     def gwc_xml(self):
         return self.dlg._raw_rest("get", self.dlg._gwc_layer_path(LAYER, "xml")).text
 
-    def tile(self):
-        """Whether GeoWebCache served zoom 0's western tile from its cache."""
+    def tile_answer(self, layer):
+        """GeoWebCache's answer for zoom 0's western tile."""
         answer = requests.get(
-            f"{URL}/gwc/service/tms/1.0.0/{LAYER}@EPSG:4326@png/0/0/0.png",
+            f"{URL}/gwc/service/tms/1.0.0/{layer}@EPSG:4326@png/0/0/0.png",
             auth=AUTH,
             timeout=60,
         )
         answer.raise_for_status()
-        return answer.headers.get("geowebcache-cache-result")
+        return answer
+
+    def tile(self, layer=LAYER):
+        """Whether GeoWebCache served that tile from its cache."""
+        return self.tile_answer(layer).headers.get("geowebcache-cache-result")
 
     def test_50_edit_the_cached_layer(self):
         with answering({"expire_cache": 60, "meta_width": 2}):
@@ -896,6 +939,71 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_64_reset_the_coverage_store(self):
         self.dlg._reset_coverage_store(self.row("Coverage Stores", "dem"))
         self.assertEqual(len(self.said()), 1)
+
+    # -- Layers of the QGIS project ------------------------------------------
+
+    def publish(self, layer, **answers):
+        """Upload a layer of the project through the form of the Layers tab."""
+        if self.dlg.gs_cloud:
+            self.skipTest("an upload to GeoServer Cloud is not measured")
+        QgsProject.instance().addMapLayer(layer)
+        self.added_to_qgis.append(layer)
+        with answering({"workspace": WS, "with_style": False, **answers}):
+            self.dlg._publish_layer(layer=layer)
+
+    def test_65_replace_the_data_of_a_layer(self):
+        """The old data must leave the tile cache: GeoServer keeps it there."""
+        with tempfile.TemporaryDirectory() as folder:
+            for title, old, new, path in (
+                (
+                    "Live boxes",
+                    box_layer(-180),
+                    box_layer(-90),
+                    "datastores/{0}/featuretypes/{0}.json",
+                ),
+                (
+                    "Live relief",
+                    relief_layer(-180, folder),
+                    relief_layer(-90, folder),
+                    "coveragestores/{0}/coverages/{0}.json",
+                ),
+            ):
+                with self.subTest(title):
+                    self.banners.clear()
+                    name = title.replace(" ", "_")  # what the form suggests
+                    self.publish(old)
+                    before = self.tile_answer(f"{WS}:{name}").content
+                    self.assertEqual(self.tile(f"{WS}:{name}"), "HIT")
+                    self.publish(new, replace=True)
+                    self.assertEqual(len(self.said()), 2)
+                    after = self.tile_answer(f"{WS}:{name}")
+                    self.assertEqual(after.headers["geowebcache-cache-result"], "MISS")
+                    self.assertNotEqual(after.content, before)
+                    # GeoServer resets a raster's title: the form sent it again.
+                    (resource,) = self.get(
+                        f"workspaces/{WS}/{path.format(name)}"
+                    ).values()
+                    self.assertEqual(resource["title"], title)
+
+    def test_66_a_field_name_wfs_cannot_write_is_named(self):
+        for field, refused in (("Pop 2020", True), ("Pop_é", False)):
+            with self.subTest(field):
+                self.banners.clear()
+                self.publish(box_layer(-90, field), name="fields", replace=True)
+                warnings = [text for level, text in self.banners if level != "ok"]
+                self.assertEqual([field in text for text in warnings], [True] * refused)
+                answer = requests.get(
+                    f"{URL}/wfs",
+                    params={
+                        "service": "WFS",
+                        "version": "2.0.0",
+                        "request": "GetFeature",
+                        "typeNames": f"{WS}:fields",
+                    },
+                    auth=AUTH,
+                    timeout=60,
+                )
+                self.assertEqual("ExceptionReport" in answer.text, refused, answer.text)
 
     # -- Server --------------------------------------------------------------
 

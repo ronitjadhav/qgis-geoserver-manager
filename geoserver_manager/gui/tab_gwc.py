@@ -581,6 +581,27 @@ class GwcTabMixin:
             headers={"Content-Type": "text/xml"},
         )
 
+    def _drop_old_tiles(self, ws_name, name, values):
+        """Truncate a layer's cache once Replace gave it another file.
+
+        GeoServer does it for a new style, not for a new file: the old data
+        stayed on every tile (measured on 2.28.5 and 3.0.2). Runs in the
+        upload's worker: self.gs is its client, as a Refresh is refused while
+        it runs. Raises nothing, as the layer is published: returns the
+        warning to show, in a list, or none. An uncached layer has no tiles.
+        """
+        layer = f"{ws_name}:{name}"
+        try:
+            if values.get("replace") and self._gwc_layer_exists(layer):
+                self._do_truncate_gwc_layer(layer)
+        except Exception as error:
+            warning = translate(
+                "GwcTabMixin", "Failed to truncate the tile cache of '{}': {}"
+            ).format(layer, self._error_text(error))
+            self.log(warning, log_level=Qgis.MessageLevel.Warning)
+            return [warning]
+        return []
+
     def _do_remove_gwc_layer(self, name):
         """Delete the cache configuration and the tiles; the layer itself stays."""
         workspace, _, layer = name.rpartition(":")

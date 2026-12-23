@@ -1198,6 +1198,90 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(asked, [("stores", "empty")])
 
 
+class TestPublishSuggestions(unittest.TestCase):
+    """What the form fills in from the picked project layer."""
+
+    def setUp(self):
+        from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
+
+        self.rivers = QgsVectorLayer("LineString?crs=epsg:4326", "Rivières", "memory")
+        self.gauges = QgsVectorLayer("Point?crs=epsg:4326", "Gauges (new)", "memory")
+        self.dem = QgsRasterLayer("/nonexistent.tif", "dem")
+        for layer, title in ((self.gauges, "Gauging stations"), (self.dem, "Relief")):
+            about = layer.metadata()
+            about.setTitle(title)
+            about.setAbstract(f"{title}, in short")
+            about.setKeywords({"theme": ["water"], "place": ["Alps"]})
+            layer.setMetadata(about)
+        QgsProject.instance().addMapLayers([self.rivers, self.gauges, self.dem])
+        self.addCleanup(QgsProject.instance().removeAllMapLayers)
+        self.dlg = SyncDialog()
+        self.dlg.gs = PublishFakeGS()
+
+    def form(self, **kwargs):
+        """The form as Publish a Layer opens it."""
+        with patch.object(tab_layers_publish, "ResourceFormDialog", Rejecting):
+            self.dlg._publish_layer(**kwargs)
+        return Rejecting.opened[-1]
+
+    def texts(self, form):
+        values = form.get_values()
+        return [values[key] for key in ("name", "title", "abstract", "keywords")]
+
+    GAUGES = [
+        "Gauges_new",
+        "Gauging stations",
+        "Gauging stations, in short",
+        ["Alps", "water"],
+    ]
+
+    def test_they_follow_the_picked_layer(self):
+        """The first layer's name stayed: the form then advised Replace, which
+        overwrote that layer with the picked one's data."""
+        form = self.form(layer=self.rivers)
+        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        self.assertEqual(self.texts(form), self.GAUGES)
+        form.get_widget("qgis_layer").setLayer(self.rivers)
+        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+
+    def test_what_the_user_typed_stays(self):
+        form = self.form(layer=self.rivers)
+        form.set_values({"name": "mine", "title": "My title"})
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        self.assertEqual(self.texts(form), ["mine", "My title", *self.GAUGES[2:]])
+
+    def test_replace_sends_no_text_the_user_did_not_type(self):
+        """GeoServer keeps those of a replaced vector, edited there perhaps."""
+        form = self.form(layer=self.gauges)
+        form.get_widget("replace").setChecked(True)
+        self.assertEqual(self.texts(form), ["Gauges_new", "", "", []])
+        form.set_values({"title": "My title"})
+        form.get_widget("replace").setChecked(False)
+        self.assertEqual(self.texts(form), ["Gauges_new", "My title", *self.GAUGES[2:]])
+
+    def test_a_replaced_raster_gets_its_texts_again(self):
+        """GeoServer resets its title and keywords (2.28.5 and 3.0.2)."""
+        form = self.form(layer=self.dem)
+        form.get_widget("replace").setChecked(True)
+        self.assertEqual(self.texts(form)[:2], ["dem", "Relief"])
+
+    def test_a_table_gets_no_text_of_a_project_layer(self):
+        form = self.form(layer=self.gauges)
+        form.set_values({"source": tab_layers_publish._SOURCE_TABLE})
+        self.assertEqual(self.texts(form)[1:], ["", "", []])
+        form.set_values({"source": tab_layers_publish._SOURCE_QGIS})
+        self.assertEqual(self.texts(form), self.GAUGES)
+
+    def test_a_form_opened_again_is_as_it_was(self):
+        form = self.form(layer=self.gauges)
+        form.set_values({"abstract": ""})
+        form = self.form(typed=form.get_values())
+        self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", self.GAUGES[3]])
+        form.get_widget("qgis_layer").setLayer(self.rivers)
+        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+
+
 class TestBatchPublish(unittest.TestCase):
     """Several project layers, one form, one upload after another."""
 
@@ -1254,6 +1338,26 @@ class TestBatchPublish(unittest.TestCase):
         self.assertEqual(len(self.successes), 1)
         self.assertTrue(self.successes[0].startswith("3 layer"))
         self.assertEqual(self.warnings, [])
+
+    def test_each_layer_brings_its_own_texts_unless_it_is_replaced(self):
+        about = self.layers[0].metadata()
+        about.setTitle("Alpha")
+        about.setKeywords({"theme": ["water"]})
+        self.layers[0].setMetadata(about)
+        self.dlg._publish_layers(self.layers)
+        self.finish("done")
+        sent = [(v["title"], v["keywords"]) for v, _layer, _done in self.calls]
+        self.assertEqual(sent, [("Alpha", ["water"]), ("b", [])])
+
+        class Replacing(ResourceFormDialog):
+            def exec(inner):
+                inner.get_widget("replace").setChecked(True)
+                return QDialog.DialogCode.Accepted
+
+        with patch.object(tab_layers_publish, "ResourceFormDialog", Replacing):
+            self.dlg._publish_layers(self.layers)
+        self.assertEqual(self.calls[-1][0]["title"], "")
+        self.assertEqual(self.calls[-1][0]["keywords"], [])
 
     def test_a_failure_is_reported_and_the_next_layer_still_goes(self):
         self.dlg._publish_layers(self.layers)
@@ -2164,6 +2268,7 @@ class GpkgPublishFakeGS(StyleFakeGS):
     """Adds what the GeoPackage publish path touches."""
 
     layer_default = None  # the published layer's default style
+    cached = ("topp:Roads_2024",)  # the layers with a tile cache
 
     def __init__(self, datastore_exists=False, layer_exists=False):
         super().__init__()
@@ -2181,6 +2286,8 @@ class GpkgPublishFakeGS(StyleFakeGS):
                 if "/layers/" in path:  # the layer's document: its default style
                     style = {"name": outer.layer_default}
                     response.json = lambda: {"layer": {"defaultStyle": style}}
+                elif path == "/gwc/rest/layers.json":
+                    response.json = lambda: list(outer.cached)
                 else:  # the store Replace would overwrite: the plugin's own kind
                     response.json = lambda: {"dataStore": {"type": "GeoPackage"}}
                 return response
@@ -2225,9 +2332,16 @@ class GpkgPublishFakeGS(StyleFakeGS):
                 base = f"/rest/workspaces/{ws}/coveragestores/{name}"
                 return f"{base}/{method}.{store_type}" if method else f"{base}.json"
 
+        class GwcEndpoints:
+            base_url = "/gwc/rest"
+
+            def layers(inner, workspace_name):
+                return "/gwc/rest/layers.json"
+
         class Rest:
             rest_client = Client()
             rest_endpoints = Endpoints()
+            gwc_endpoints = GwcEndpoints()
 
             def resource_exists(inner, path):
                 # The layer list as GeoServer has it; the store as the fake has it.
@@ -2437,6 +2551,59 @@ class TestPublishQgisLayer(unittest.TestCase):
             warnings,
             ["Layer 'Roads_2024' published. Style 'Roads_2024' left as it is."],
         )
+
+    def test_a_replace_drops_the_tiles_of_the_old_data(self):
+        """GeoWebCache served them on: GeoServer truncates for a new style,
+        not for a new file."""
+        self.add_layer()
+        self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual(self.sent("POST"), [])  # a new layer has no tiles
+        self.dlg._publish_qgis_layer(self.values(replace=True))
+        ((_verb, path, kwargs),) = self.sent("POST")
+        self.assertEqual(path, "/gwc/rest/masstruncate")
+        self.assertIn(b"<layerName>topp:Roads_2024</layerName>", kwargs["data"])
+        self.dlg.gs.cached = ()  # GeoWebCache answers a 400 for such a layer
+        self.dlg._publish_qgis_layer(self.values(replace=True))
+        self.assertEqual(len(self.sent("POST")), 1)
+
+    def test_a_failed_truncate_is_a_warning_on_a_published_layer(self):
+        self.add_layer()
+        said = []
+        self.dlg.show_warning_message = said.append
+        self.dlg.show_success_message = said.append
+
+        def refuse(path, **kwargs):
+            raise RuntimeError("HTTP 403: Forbidden")
+
+        self.dlg.gs.rest_service.rest_client.post = refuse
+        self.dlg._publish_qgis_layer(self.values(replace=True))
+        self.assertEqual(
+            said,
+            [
+                "Layer 'Roads_2024' published.",
+                "Failed to truncate the tile cache of 'topp:Roads_2024': "
+                "HTTP 403: Forbidden",
+            ],
+        )
+
+    def test_field_names_wfs_cannot_write_are_named(self):
+        """The layer was published in green, and QGIS then read no feature of
+        it over WFS (measured on 2.28.5 and 3.0.2)."""
+        from qgis.core import QgsVectorLayer
+
+        layer = QgsVectorLayer(
+            "Point?crs=EPSG:4326&field=Pop 2020:integer&field=name:string"
+            "&field=100%:integer",
+            "Roads (2024)",
+            "memory",
+        )
+        self.project.addMapLayer(layer)
+        warnings = []
+        self.dlg.show_warning_message = warnings.append
+        self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("'Roads_2024'", warnings[0])
+        self.assertIn("field names: 'Pop 2020', '100%'.", warnings[0])
 
     def test_a_cancel_after_the_upload_reports_the_layer_stopped(self):
         """Cancel on the waiting box of the metadata step: the upload still

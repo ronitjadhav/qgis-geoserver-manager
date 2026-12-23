@@ -1039,9 +1039,11 @@ class CoverageStoreTabMixin:
             "could not be set",
         ).format(name)
         landed = []
+        stale = []  # why the tile cache kept the old data
 
         def after(client):
             landed.append(True)  # the file is stored
+            stale.extend(self._drop_old_tiles(ws_name, name, values))
             if metadata:
                 # A partial coverage PUT merges (measured), so the SRS, bounds
                 # and grid read from the file stay. TODO(#1): update_coverage(
@@ -1059,6 +1061,8 @@ class CoverageStoreTabMixin:
                     "Raster '{}' uploaded and published as a layer.",
                 ).format(name)
             )
+            for reason in stale:
+                self.show_warning_message(reason)
             # The user may have moved to another tab while it uploaded.
             self._reload_current_tab()
 

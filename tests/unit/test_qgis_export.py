@@ -12,7 +12,7 @@ Usage from the repo root folder:
 
 import unittest
 
-from geoserver_manager.toolbelt.qgis_export import geoserver_name
+from geoserver_manager.toolbelt.qgis_export import geoserver_name, wfs_refused_names
 
 
 class TestGeoserverName(unittest.TestCase):
@@ -54,6 +54,22 @@ class TestGeoserverName(unittest.TestCase):
             self.assertRegex(name, r"^[A-Za-z_][A-Za-z0-9_.-]*$", f"from {raw!r}")
             self.assertNotIn("__", name)
             self.assertFalse(re.search(r"\s", name))
+
+
+class TestWfsRefusedNames(unittest.TestCase):
+    """Field names measured on 2.28.5 and 3.0.2, in a layer read over WFS."""
+
+    def test_the_names_that_break_the_gml_are_found(self):
+        spaces = ["Pop 2020", " pop", "pop "]
+        first = ["2020", "2020_pop", "-a", ".a"]
+        symbols = ["a%", "a:b", "a/b", "a(b)", "a&b", "a<b", "a’b", "km²", "µg", "a€"]
+        markup = ["", "a/><b", 'a b="c"']
+        names = spaces + first + symbols + markup
+        self.assertEqual(wfs_refused_names(names), names)
+
+    def test_the_others_are_not(self):
+        names = ["pop_2020", "_a", "a-b", "a.b", "é_accent", "Bevölkerung", "名前"]
+        self.assertEqual(wfs_refused_names(names), [])
 
 
 if __name__ == "__main__":

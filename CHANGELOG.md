@@ -2,6 +2,22 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** **Publish a Layer** kept the name of the first project layer when
+  you picked another one. With **Replace**, the picked layer then overwrote
+  the first one. The name now follows the picked layer, until you type your
+  own. The title, the abstract and the keywords do so too. Before, the plugin
+  did not take them from QGIS.
+- **Fixed.** After a **Replace**, maps made of cached tiles still showed the
+  old data. The plugin now empties the tile cache of the layer.
+- **Fixed.** With a field name such as `Pop 2020`, a layer was published
+  without a warning, and WFS clients such as QGIS could not read it. A
+  warning now names the fields to rename.
+- **Fixed.** After a cancelled **Replace**, the message said that the data
+  file was gone. Behind some proxies the layer still works, and the message
+  now allows for that.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

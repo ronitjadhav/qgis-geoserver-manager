@@ -113,6 +113,10 @@ class FakeGS:
                 outer.calls.append(("PUT", path, dict(kwargs, data=data)))
                 return Response("")
 
+            def post(inner, path, **kwargs):
+                outer.calls.append(("POST", path, kwargs))
+                return Response("")
+
         class Endpoints:
             base_url = "/rest"
 
@@ -139,9 +143,16 @@ class FakeGS:
                     f"/coveragestores/{store_name}/coverages/{name}.json"
                 )
 
+        class GwcEndpoints:
+            base_url = "/gwc/rest"
+
+            def layers(inner, workspace_name):
+                return "/gwc/rest/layers.json"
+
         class Rest:
             rest_client = Client()
             rest_endpoints = Endpoints()
+            gwc_endpoints = GwcEndpoints()
 
             def resource_exists(inner, path):
                 return False  # no layer of the name in another store
@@ -154,6 +165,8 @@ class FakeGS:
     PUBLISHED = {"sfdem": ["sfdem"], "mosaic": []}  # the mosaic has none yet
 
     def payload_for(self, path, params):
+        if path == "/gwc/rest/layers.json":
+            return ["sf:My_DEM"]
         if path.endswith("/coveragestores.json"):
             workspace_name = path.split("/workspaces/")[1].split("/")[0]
             if workspace_name == self.broken_workspace:
@@ -1026,6 +1039,28 @@ class TestPublishQgisRaster(RasterFixture):
             kwargs["json"], {"coverage": {"keywords": {"string": ["dem", "terrain"]}}}
         )
 
+    def test_a_replace_drops_the_tiles_of_the_old_raster(self):
+        """GeoWebCache served them on: GeoServer does not truncate for a new
+        file. A truncate that fails is a warning: the raster is published."""
+        self.add_layer("dem")
+        self.dlg._publish_qgis_raster(self.values(replace=True))
+        ((_verb, path, kwargs),) = [c for c in self.dlg.gs.calls if c[0] == "POST"]
+        self.assertEqual(path, "/gwc/rest/masstruncate")
+        self.assertIn(b"<layerName>sf:My_DEM</layerName>", kwargs["data"])
+        self.assertEqual(self.warnings, [])
+
+        def refuse(path, **kwargs):
+            raise RuntimeError("HTTP 403: Forbidden")
+
+        self.dlg.gs.rest_service.rest_client.post = refuse
+        self.successes.clear()
+        self.dlg._publish_qgis_raster(self.values(replace=True))
+        self.assertEqual(len(self.successes), 1)
+        self.assertEqual(
+            self.warnings,
+            ["Failed to truncate the tile cache of 'sf:My_DEM': HTTP 403: Forbidden"],
+        )
+
     def test_a_raster_without_a_crs_is_refused_before_anything_is_sent(self):
         self.add_layer("dem", epsg=None)
         self.publish()
@@ -1151,7 +1186,8 @@ class TestPublishQgisRaster(RasterFixture):
 
         self.dlg.gs = FakeGS(exists=True)  # a Replace: the store outlives its file
         report()
-        self.assertIn("removed their data file", self.warnings[-1])
+        # "may": behind a proxy that stores the body first, it kept it.
+        self.assertIn("may have removed their data file", self.warnings[-1])
         self.assertIn("coverage store", self.warnings[-1])
 
         self.dlg.gs = None  # a Refresh dropped the client meanwhile
@@ -1174,6 +1210,21 @@ class TestPublishQgisRaster(RasterFixture):
         self.assertIn("url", dlg._hidden_keys)
         self.assertEqual(dlg.get_widget("name").text(), "Riviere_DEM")
 
+    def test_the_form_follows_the_picked_raster(self):
+        """The first raster's name stayed: Replace then overwrote its store
+        with the picked one."""
+        dem = self.add_layer("dem")
+        slope = self.add_layer("Slope (%)", "slope.tif")
+        with patch.object(tab_coveragestores, "ResourceFormDialog", Recording):
+            self.dlg._add_coverage_store()
+        form = Recording.opened[-1]
+        form.set_values({"type": tab_coveragestores.QGIS_RASTER})
+        form.get_widget("qgis_layer").setLayer(dem)
+        self.assertEqual(form.get_values()["name"], "dem")
+        form.get_widget("qgis_layer").setLayer(slope)
+        self.assertEqual(form.get_values()["name"], "Slope")
+        self.assertEqual(form.get_values()["title"], "Slope (%)")
+
     def test_the_whole_add_flow_ends_in_a_banner_naming_the_layer(self):
         layer = self.add_layer("dem")
 
@@ -1185,7 +1236,8 @@ class TestPublishQgisRaster(RasterFixture):
 
         with patch.object(tab_coveragestores, "ResourceFormDialog", Accepting):
             self.dlg._add_coverage_store()
-        self.assertEqual(len(self.puts()), 1)
+        _upload, (_verb, _path, kwargs) = self.puts()
+        self.assertEqual(kwargs["json"], {"coverage": {"title": "dem"}})
         self.assertEqual(
             self.successes, ["Raster 'dem' uploaded and published as a layer."]
         )
