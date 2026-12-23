@@ -672,6 +672,62 @@ class TestSortableColumns(unittest.TestCase):
         self.assertEqual(self.dlg._current_page, 0)
 
 
+class TestTheListKeepsItsPlace(unittest.TestCase):
+    """A save, a delete, F5 and an upload load the same list again. Each went
+    back to page 1, and all but the first two emptied the search."""
+
+    def setUp(self):
+        self.dlg = SyncDialog()
+        self.dlg.gs = object()
+        self.dlg.plg_settings = FakePrefs(url="http://one/geoserver")
+        self.rows = [[f"road{n:02}", "topp"] for n in range(50)]
+        for _label, _icon, loader in self.dlg.TABS:
+            setattr(self.dlg, loader, self.load)
+        self.dlg._on_nav_changed(0)
+
+    def load(self):
+        self.dlg._setup_table(["Name", "Workspace"])
+        self.dlg._populate_rows([list(row) for row in self.rows])
+
+    def go_to_page_2(self, search="road"):
+        self.dlg.searchBox.setText(search)
+        self.dlg._apply_filter()
+        self.dlg._page_next()
+        self.dlg.resultsTable.selectRow(3)
+
+    def place(self):
+        selected = [row[0] for row in self.dlg._get_selected_rows()]
+        return self.dlg.searchBox.text(), self.dlg._current_page, selected
+
+    def test_the_same_list_again(self):
+        self.go_to_page_2()
+        self.load()  # after a save
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+        self.dlg._reload_current_tab()  # F5, an upload, a pushed style
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+
+    def test_the_row_is_found_by_name_and_the_page_exists(self):
+        self.go_to_page_2()
+        del self.rows[0]  # deleted by someone else: road24 is in its place now
+        self.load()
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+        del self.rows[22]
+        self.load()
+        self.assertEqual(self.place(), ("road", 1, []))
+        del self.rows[5:]
+        self.load()
+        self.assertEqual(self.place(), ("road", 0, []))
+
+    def test_another_tab_or_server_starts_anew(self):
+        self.go_to_page_2()
+        self.dlg._on_nav_changed(1)
+        self.assertEqual(self.place(), ("", 0, []))
+        self.go_to_page_2()
+        self.dlg.plg_settings = FakePrefs(url="http://two/geoserver")
+        self.dlg._reload_current_tab()
+        self.assertEqual(self.place(), ("", 0, []))
+
+
 class TestNavTooltips(unittest.TestCase):
     def test_every_tab_explains_itself_on_hover(self):
         dlg = SyncDialog()

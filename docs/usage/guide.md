@@ -29,11 +29,18 @@ Working with a list:
 - **Search** filters the list by every column loaded so far (see
   [Good to know](#good-to-know)). Press Ctrl+F to go to the search box.
   Press Esc to clear it. Press Enter to go from the search box to the results.
+  A row must match every word you type. A full name, such as `topp:states`,
+  also works.
 - **Sort** by a column: click its header. Click the header again to reverse
   the order.
 - **Open** a resource: click its name, or select the row and press Enter.
   The **Workspace** column opens that workspace.
 - **Delete** the selected rows with **Delete Selected**, or with the Del key.
+  To select more than one row, hold Ctrl or Shift as you click.
+- **Read** a value that its column cuts short: hold the mouse over it.
+
+When the same list is loaded again, after a save or a **Refresh**, it keeps
+your search, your page and the row you selected.
 
 Opening a form or a details view reads from the server first. If the server
 is slow to answer, a **Waiting for GeoServer** box appears, with **Cancel**.
@@ -640,7 +647,10 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   again. The names come first. The other columns of the page on screen
   follow a moment later, and show "…" until then. So a large server does not
   load the details of every row up front. The search box matches the
-  columns loaded so far; sorting on a column loads it for every row first.
+  columns loaded so far. If no row matches, press Enter: the search then loads
+  every column of every row, and looks again. A result that says "so far" can
+  miss rows. To see all of them, clear the search and sort on the column
+  first: that loads it for every row.
 - Deleting a store created from an upload leaves the uploaded file in the
   data directory of GeoServer.
 - The TLS setting of the plugin does not reach the WMS and WFS layers of

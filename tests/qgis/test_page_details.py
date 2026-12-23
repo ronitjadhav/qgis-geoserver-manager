@@ -16,6 +16,7 @@ import time
 from unittest.mock import patch
 
 from qgis.PyQt.QtCore import Qt
+from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import QApplication
 from qgis.testing import start_app, unittest
 
@@ -73,6 +74,42 @@ class TestPageDetails(unittest.TestCase):
         last = self.rows[-1]
         self.assertTrue(self.dlg._addressable([last]))
         self.assertEqual(last[2], "type of store44")
+
+    def search(self, text):
+        self.dlg.searchBox.setText(text)
+        self.dlg._apply_filter()
+        return [row[0] for row in self.dlg._filtered_rows]
+
+    def test_a_search_says_when_it_has_not_seen_every_column(self):
+        """ "Nothing matches" stood under a store that 30 layers use: only the
+        pages seen so far had their columns. Enter now reads the others."""
+        self.dlg._populate_rows(self.rows)
+        self.assertEqual(
+            self.search("type of store1"), [f"store{n}" for n in range(10, 20)]
+        )
+        self.assertIn("(out of 10 item(s) so far)", self.dlg.lbl_page_info.text())
+        self.assertEqual(self.search("type of store44"), [])
+        self.assertEqual(
+            self.dlg.lbl_page_info.text(),
+            "No name matches. Enter searches every column.",
+        )
+        self.dlg.show()
+        self.addCleanup(self.dlg.close)
+        self.dlg.searchBox.setFocus()
+        QTest.keyClick(self.dlg.searchBox, Qt.Key.Key_Return)
+        self.assertEqual(self.dlg._get_selected_rows(), [self.rows[44]])
+        self.assertNotIn("so far", self.dlg.lbl_page_info.text())
+        self.assertEqual(self.search("nowhere"), [])
+        self.assertIn("Nothing matches 'nowhere'", self.dlg.lbl_page_info.text())
+
+    def test_a_search_takes_the_full_name_and_several_words(self):
+        self.dlg._populate_rows(
+            [["states", "topp", "VECTOR"], ["roads", "topp", "VECTOR"]]
+        )
+        for text in ("topp:states", "states ", "topp states", "vector STATES"):
+            self.assertEqual(self.search(text), ["states"], text)
+        self.assertEqual(self.search("topp rivers"), [])
+        self.assertEqual(self.search(" "), ["states", "roads"])
 
     def test_a_fill_for_a_table_that_is_gone_is_dropped(self):
         landed = []

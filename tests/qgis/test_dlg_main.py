@@ -23,6 +23,7 @@ import requests
 from qgis.core import Qgis
 from qgis.gui import QgsMessageBar
 from qgis.PyQt.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer
+from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QDialog,
@@ -151,11 +152,13 @@ class TestTableLooks(unittest.TestCase):
         self.assertTrue(self.item(0, 0).font().underline())
         self.assertNotIn("Enter", self.item(1, 1).toolTip())  # Enter opens the row
 
-    def test_a_long_cell_shows_all_of_it_on_hover(self):
-        self.assertEqual(
-            self.item(1, 2).toolTip(), "EPSG:4326, EPSG:900913, WebMercatorQuad"
-        )
-        self.assertEqual(self.item(0, 2).toolTip(), "")
+    def test_a_cell_shows_all_of_it_on_hover(self):
+        """A narrow column cuts it. A name said only "Click to open", and
+        "EPSG:4326, EPSG:900913", cut too, had no hover text."""
+        self.assertEqual(self.item(1, 2).toolTip(), self.item(1, 2).text())
+        self.assertEqual(self.item(0, 2).toolTip(), "EPSG:4326")
+        self.assertEqual(self.item(1, 1).toolTip(), "topp\nClick to open")
+        self.assertTrue(self.item(1, 0).toolTip().startswith("b\nClick to open (or"))
 
     def test_no_row_numbers_that_restart_on_every_page(self):
         self.assertTrue(self.dlg.resultsTable.verticalHeader().isHidden())
@@ -320,6 +323,31 @@ class TestLinkCells(unittest.TestCase):
         self.assertEqual(self.opened, [["ds01", "topp", "PostGIS"]])
         self.dlg._on_cell_clicked(1, 1)  # extra link column
         self.assertEqual(self.opened[-1], ("ws", ["ds01", "topp", "PostGIS"]))
+
+    def test_a_click_that_builds_a_selection_opens_nothing(self):
+        # Ctrl+click on three names to delete them opened three forms.
+        def click(row, modifier=Qt.KeyboardModifier.NoModifier):
+            cell = self.dlg.resultsTable.visualItemRect(
+                self.dlg.resultsTable.item(row, 0)
+            )
+            QTest.mouseClick(
+                self.dlg.resultsTable.viewport(),
+                Qt.MouseButton.LeftButton,
+                modifier,
+                cell.center(),
+            )
+            return sorted(row[0] for row in self.dlg._get_selected_rows())
+
+        self.dlg.resultsTable.selectRow(0)
+        ctrl, shift = (
+            Qt.KeyboardModifier.ControlModifier,
+            Qt.KeyboardModifier.ShiftModifier,
+        )
+        self.assertEqual(click(2, ctrl), ["ds00", "ds02"])
+        self.assertEqual(click(4, shift), ["ds00", "ds02", "ds03", "ds04"])
+        self.assertEqual(self.opened, [])
+        self.assertEqual(click(1), ["ds01"])
+        self.assertEqual(self.opened, [["ds01", "topp", "PostGIS"]])
 
     def test_click_on_a_plain_cell_does_nothing(self):
         self.dlg._on_cell_clicked(1, 2)
@@ -702,8 +730,8 @@ class TestBackgroundLoading(unittest.TestCase):
         self.assertEqual(self.dlg._all_rows, [])
         self.assertEqual(len(self.errors), 1)
         self.assertIn("boom", self.errors[0])
-        # the empty state explains itself now: nothing loaded, here is Add
-        self.assertIn("Nothing here yet", self.dlg.lbl_page_info.text())
+        # not "Nothing here yet": the server may hold plenty
+        self.assertIn("did not load", self.dlg.lbl_page_info.text())
 
     def test_a_refresh_cancels_the_load_before_it_drops_the_client(self):
         """A fetcher reads self.gs from its worker, which is safe
