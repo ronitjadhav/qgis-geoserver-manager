@@ -37,11 +37,12 @@ Working with a list:
 
 Opening a form or a details view reads from the server first. If the server
 is slow to answer, a **Waiting for GeoServer** box appears, with **Cancel**.
-A server that went away never freezes QGIS. A save waits the same way. Its
-request is already sent, so after a **Cancel** the server can still apply
-it, and the tab reloads when GeoServer answers. Until then, the task list of
-QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit before the
-save ends.
+A server that went away never freezes QGIS. When a read takes many requests,
+such as a sort of a long list, the box shows its progress. A save waits the
+same way. Its request is already sent, so after a **Cancel** the server can
+still apply it, and the tab reloads when GeoServer answers. Until then, the
+task list of QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit
+before the save ends.
 
 A form refuses bad input before it closes, and keeps what you typed. Bad
 input is a name that is taken, a layer that is not on the server, or a zoom
@@ -228,12 +229,15 @@ Publishing a table. The **Table** list only offers the tables not published yet.
 ```
 
 The upload runs as a QGIS task. The task bar shows its progress, and the
-**Refresh** button turns into **Cancel**. The plugin first makes the layer
-name safe for GeoServer: spaces and symbols become `_`, and accents are
-dropped (*Rivière* becomes *Riviere*). The plugin reprojects a vector whose CRS has
-no EPSG code to EPSG:4326 on the way. It refuses a raster in such a CRS
-instead, because rasters are uploaded as they are: reproject the raster in
-QGIS first.
+**Refresh** button turns into **Cancel the upload**, in each tab. GeoServer
+answers most tabs only after it has the whole file, so another tab can say
+*Loading…* until then.
+
+The plugin first makes the layer name safe for GeoServer: spaces and symbols
+become `_`, and accents are dropped (*Rivière* becomes *Riviere*). The plugin
+reprojects a vector whose CRS has no EPSG code to EPSG:4326 on the way. It
+refuses a raster in such a CRS instead, because rasters are uploaded as they
+are: reproject the raster in QGIS first.
 
 ### SQL views
 
@@ -563,7 +567,7 @@ Right-click a layer in the **Layers** panel of QGIS to find the
   GeoServer…**. One short form asks for the workspace, **Replace** and the
   style, and lists the name each layer gets. The layers then upload one
   after another. The plugin reports a layer that fails, and skips it.
-  **Cancel** stops the rest, and a closing message says what was published
+  **Cancel the upload** stops the rest, and a closing message says what was published
   and what was not. The plugin refuses two layers that would get the same
   GeoServer name before anything is sent: rename one in QGIS first.
 

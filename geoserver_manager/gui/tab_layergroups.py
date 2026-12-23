@@ -919,11 +919,12 @@ class LayerGroupTabMixin:
         the style simply dropped, so the group would quietly render with the
         layers' default styles and the plugin would report success.
         """
-        for reference in sorted({style for style in styles if style}):
-            workspace_name, _, name = reference.rpartition(":")
-            if not self._resource_exists(
-                self.gs.get_style_definition, name, workspace_name or None
-            ):
+        wanted = {style for style in styles if style}
+        known = set()
+        for workspace_name in {style.rpartition(":")[0] for style in wanted}:
+            known.update(self._style_choices(workspace_name or None))
+        for reference in sorted(wanted):
+            if reference not in known:
                 raise ValueError(
                     translate(
                         "LayerGroupTabMixin", "No style '{}' on the server."
@@ -931,9 +932,9 @@ class LayerGroupTabMixin:
                 )
 
     def _check_group_rows(self, values, workspace_name, known_layers, known_groups):
-        """Refuse layer rows GeoServer would drop or refuse. Reads only (one
-        GET per style and per global group, and the root layer's): the form
-        runs it behind the waiting box before it closes."""
+        """Refuse layer rows GeoServer would drop or refuse. Reads only (the
+        lists of styles, one GET per global group, and the root layer's): the
+        form runs it behind the waiting box before it closes."""
         self._group_publishables(
             values["layers"], workspace_name, known_layers, known_groups
         )

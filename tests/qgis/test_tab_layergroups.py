@@ -179,7 +179,9 @@ class FakeGS:
         return ([], 200)
 
     def get_styles(self, workspace_name=None):
-        return ([{"name": "simple_roads"}, {"name": "line"}], 200)
+        self.calls.append(("get_styles", workspace_name))
+        names = ("disputed",) if workspace_name else ("simple_roads", "line")
+        return ([{"name": name} for name in names], 200)
 
     def get_style_definition(self, name, workspace_name=None):
         self.calls.append(("get_style_definition", name, workspace_name))
@@ -372,21 +374,23 @@ class TestCreateLayerGroup(unittest.TestCase):
     def posted(self):
         return [call for call in self.dlg.gs.calls if call[0] == "POST"]
 
-    def test_a_create_checks_each_style_once(self):
-        """The form's check ran again inside the save, and the save then built
-        the publishables, which checks again: three GETs per style."""
+    def test_a_create_reads_the_list_of_styles_once(self):
+        """The save looked up each style with a request of its own, and each
+        one waited for the one before it."""
         self.dlg._create_layer_group_from_values(
             {
                 "name": "g",
                 "workspace": GLOBAL,
                 "mode": "SINGLE",
-                "layers": rows("topp:tasmania_roads = simple_roads"),
+                "layers": rows(
+                    "topp:tasmania_roads = simple_roads\ntopp:tasmania_roads = line"
+                ),
             },
             ["topp:tasmania_roads"],
             ["tasmania"],
         )
-        checks = [c for c in self.dlg.gs.calls if c[0] == "get_style_definition"]
-        self.assertEqual(checks, [("get_style_definition", "simple_roads", None)])
+        checks = [c for c in self.dlg.gs.calls if "style" in c[0]]
+        self.assertEqual(checks, [("get_styles", None)])
         self.assertEqual(len(self.posted()), 1)
 
     def test_the_create_form_lists_the_workspaces_once(self):
@@ -487,7 +491,7 @@ class TestCreateLayerGroup(unittest.TestCase):
             ["", {"name": "simple_roads"}, {"name": "ne:disputed"}],
         )
         # a workspace-qualified style is looked up in its own workspace
-        self.assertIn(("get_style_definition", "disputed", "ne"), self.dlg.gs.calls)
+        self.assertIn(("get_styles", "ne"), self.dlg.gs.calls)
 
     def test_a_style_that_does_not_exist_is_refused_not_dropped(self):
         # GeoServer answers 201 and silently drops an unknown style, which would
