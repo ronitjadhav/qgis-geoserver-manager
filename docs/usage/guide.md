@@ -594,6 +594,7 @@ The status line at the bottom of the dialog says what went wrong:
 | Certificate not trusted | this machine does not trust the TLS certificate | for a private CA, set `REQUESTS_CA_BUNDLE` (see [a private certificate authority](installation.md#a-private-certificate-authority)); untick the check only as a last resort |
 | Authentication failed | GeoServer refused the user name or password (HTTP 401) | check them in **Settings** |
 | Not allowed | the account is not allowed to use the REST API (HTTP 403): GeoServer accepted it, but no REST rule lets it in, or a proxy in front of GeoServer blocks `/rest` | ask a GeoServer administrator for REST access (`rest.properties`) |
+| GeoServer not available | a web server or a load balancer answered, but GeoServer behind it does not (HTTP 502, 503 or 504) | the URL is right: wait for GeoServer to start, or ask its administrator |
 | Not the base URL | the URL is another address of the server, such as the `…/geoserver/web/?0` of the web interface, a REST URL or an OWS URL | put the base URL the message names in **Settings** |
 | Redirected | the address sends every request elsewhere, such as `http://` to `https://`; a save sent through a redirect can arrive empty | put the address the message names in **Settings** |
 | HTTP error *N* | something answered, but not the REST API | check the URL; it usually ends in `/geoserver` |
@@ -647,6 +648,11 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   QGIS. A layer added to QGIS uses the certificate handling of QGIS. For a
   private CA, import the CA into the certificate manager of QGIS (see
   [a private certificate authority](installation.md#a-private-certificate-authority)).
+- A web server in front of GeoServer can limit the size of an upload. The
+  limit of nginx is 1 MB, unless `client_max_body_size` says otherwise. A larger
+  upload fails with HTTP 413.
+- When the connection breaks during a save, the message says that GeoServer may
+  have made the change all the same. Press **Refresh** before you try again.
 - Behind a proxy, GeoServer writes its own idea of its address into its
   capabilities. That is the **Proxy base URL** of the Global settings on the
   Server tab, or else the host name the proxy passes on. When that is not the

@@ -16,6 +16,7 @@ import json
 import threading
 import time
 from concurrent.futures import CancelledError
+from http.client import RemoteDisconnected
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -33,6 +34,7 @@ from qgis.PyQt.QtWidgets import (
     QTextEdit,
 )
 from qgis.testing import start_app, unittest
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 # project
 from geoserver_manager.gui.dlg_main import GeoServerMainDialog
@@ -540,6 +542,38 @@ class TestErrorText(unittest.TestCase):
                 text = GeoServerMainDialog._error_text(error)
                 self.assertIn(said, text)
                 self.assertNotIn("HTTPConnectionPool", text)
+
+    def test_a_write_whose_answer_is_lost_may_have_worked(self):
+        """It said "Failed to create", and the second try "already exists"."""
+        exceptions = requests.exceptions
+        cut = ProtocolError("Connection aborted.", RemoteDisconnected("no response"))
+        refused = MaxRetryError(None, "/x", NewConnectionError(None, "refused"))
+        for method, error, lost in (
+            ("POST", exceptions.ConnectionError(cut), True),
+            ("PUT", exceptions.ReadTimeout("read timed out"), True),
+            ("DELETE", http_error(504, "<title>504 Gateway Time-out</title>"), True),
+            ("GET", exceptions.ConnectionError(cut), False),
+            ("GET", http_error(504, "<title>504 Gateway Time-out</title>"), False),
+            # These never left this computer, or GeoServer never saw them.
+            ("POST", exceptions.ConnectionError(refused), False),
+            ("POST", exceptions.ConnectTimeout("timed out"), False),
+            ("POST", http_error(502, "<title>502 Bad Gateway</title>"), False),
+        ):
+            with self.subTest(f"{method} {error!r}"):
+                error.request = requests.Request(method, "http://gs/rest/x").prepare()
+                text = GeoServerMainDialog._error_text(error)
+                self.assertEqual("may have made the change" in text, lost, text)
+
+    def test_the_web_server_in_front_of_geoserver_is_explained(self):
+        page = "<html><head><title>413 Request Entity Too Large</title></head></html>"
+        text = GeoServerMainDialog._error_text(http_error(413, page))
+        # Its own words stay: an administrator looks for them.
+        self.assertIn("HTTP 413: 413 Request Entity Too Large. The web server", text)
+        self.assertIn("higher limit", text)
+        for status in (502, 503, 504):
+            text = GeoServerMainDialog._error_text(http_error(status, ""))
+            self.assertIn(f"HTTP {status}. The web server in front", text)
+            self.assertIn("still starting", text)
 
     def test_the_log_keeps_the_cause_the_banner_drops(self):
         dlg = SyncDialog()

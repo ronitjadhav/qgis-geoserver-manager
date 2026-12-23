@@ -533,6 +533,16 @@
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../toolbelt/probe.py" line="272" />
+        <source>GeoServer not available</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/probe.py" line="273" />
+        <source>The web server at {url} does not reach GeoServer behind it (HTTP {code}). GeoServer is stopped, busy or still starting. Try again in a few minutes.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../toolbelt/probe.py" line="274" />
         <source>Not the base URL</source>
         <translation type="unfinished" />
@@ -1522,6 +1532,21 @@
     <message>
         <location filename="../../gui/dlg_main.py" line="2058" />
         <source>GeoServer has no function '{}', which this style uses. QGIS writes a label expression with its own function names: label with a plain field, or use GeoServer's function in the SLD.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2089" />
+        <source>The web server in front of GeoServer does not accept an upload of this size. Ask its administrator for a higher limit.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2095" />
+        <source>The web server in front of GeoServer does not reach it. GeoServer is stopped, busy or still starting. Try again in a few minutes.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2125" />
+        <source>The answer of GeoServer did not arrive. It may have made the change all the same: refresh the list before you try again.</source>
         <translation type="unfinished" />
     </message>
     <message>
