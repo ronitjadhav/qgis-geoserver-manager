@@ -123,6 +123,25 @@ def widen_json_errors():
     )
 
 
+def quote_plus_signs():
+    """Quote a plus sign in the paths the library requests.
+
+    TODO(#1): its path builders take a name as it is (row 50), and GeoServer
+    reads "+" in a path as a space. Deleting the coverage store "a+b" deleted
+    "a b" (measured on 2.28.5). Other signs are quoted by `requests`, or
+    refused by `_addressable`.
+    """
+    from geoservercloud.services.restclient import RestClient
+
+    def quoted(send):
+        return lambda client, path, *args, **kwargs: send(
+            client, path.replace("+", "%2B"), *args, **kwargs
+        )
+
+    for verb in ("get", "post", "put", "delete"):
+        setattr(RestClient, verb, quoted(getattr(RestClient, verb)))
+
+
 def ensure_dependencies() -> bool:
     """Ensure geoservercloud is installed and importable.
 
@@ -166,6 +185,7 @@ def ensure_dependencies() -> bool:
     if _try_import():
         _report_resolved_version(logger)
         widen_json_errors()
+        quote_plus_signs()
         return True
 
     logger(
@@ -179,6 +199,7 @@ def ensure_dependencies() -> bool:
     if _try_import(logger):
         _report_resolved_version(logger)
         widen_json_errors()
+        quote_plus_signs()
         return True
 
     # 3. All methods failed

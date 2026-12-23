@@ -899,6 +899,21 @@ class TestLiveGeoServer(unittest.TestCase):
 
     # -- Server --------------------------------------------------------------
 
+    def test_65_a_plus_sign_deletes_its_own_store(self):
+        # GeoServer reads "+" in a path as a space, so "a b" went instead.
+        for name in ("a b", "a+b"):
+            store = {"name": name, "type": "GeoTIFF", "enabled": True, "url": DEM}
+            store["workspace"] = {"name": WS}
+            self.rest(
+                "post",
+                f"workspaces/{WS}/coveragestores.json",
+                json={"coverageStore": store},
+            )
+        self.dlg._delete_selected_coverage_stores([self.row("Coverage Stores", "a+b")])
+        self.assertEqual(len(self.said()), 1)
+        self.assertFalse(self.gone(f"workspaces/{WS}/coveragestores/a%20b.json"))
+        self.assertTrue(self.gone(f"workspaces/{WS}/coveragestores/a%2Bb.json"))
+
     def test_70_edit_the_contact(self):
         before = self.get("settings/contact.json")["contact"]
         with answering({"city": "Live City"}):

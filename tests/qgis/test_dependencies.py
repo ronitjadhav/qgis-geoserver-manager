@@ -59,5 +59,28 @@ class TestRequestsWithSimplejson(unittest.TestCase):
         dependencies.widen_json_errors()  # back to the real class
 
 
+class TestPlusSigns(unittest.TestCase):
+    def test_a_plus_sign_in_a_name_is_quoted(self):
+        """GeoServer reads "+" in a path as a space: deleting the coverage
+        store "a+b" deleted "a b"."""
+        self.assertTrue(dependencies.ensure_dependencies())
+        from geoservercloud import GeoServerCloud
+
+        sent = []
+
+        def send(session, request, **kwargs):
+            sent.append(request.url)
+            response = requests.Response()
+            response.status_code, response._content = 200, b""
+            return response
+
+        gs = GeoServerCloud("http://localhost/geoserver", "admin", "secret")
+        with patch.object(requests.Session, "send", send):
+            gs.delete_coverage_store("ws", "a+b")
+            gs.delete_feature_type("ws", "a%2Bb", "roads+paths")
+        self.assertIn("/coveragestores/a%2Bb.json", sent[0])
+        self.assertIn("/datastores/a%2Bb/featuretypes/roads%2Bpaths.json", sent[1])
+
+
 if __name__ == "__main__":
     unittest.main()

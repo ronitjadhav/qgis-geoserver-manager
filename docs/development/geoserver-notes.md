@@ -580,7 +580,10 @@ carries a `TODO(#1)` comment at the call site.
   `quote(name, safe="")`): `RestEndpoints` interpolates them raw, and `requests`
   sends `stores/a#b.json` as `stores/a`. `tab_styles.py` (`_style_path`) and
   `tab_gwc.py` (`_gwc_layer_path`, `safe=":"` for `ws:layer`) do the same, all to
-  drop once the library quotes.
+  drop once the library quotes. The library's own methods take a raw name.
+  GeoServer reads a `+` in a path as a space, so `delete_coverage_store(ws, "a+b")`
+  deleted "a b" (measured on 2.28.5). `quote_plus_signs()` in
+  `toolbelt/dependencies.py` quotes it in every path.
 - **Tile cache (GeoWebCache)** (rows 42–47 of #1): GeoServer caches every layer and
   layer group by itself. So `GET /gwc/rest/layers.json` (a bare JSON array of names,
   `ws:name`, a global group bare) lists about everything published.
