@@ -2,6 +2,22 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** GeoServer draws the hatched fills, the marker shapes and the
+  layer opacity of a style from QGIS. Hatches were empty, the opacity was
+  lost, and a half circle made every map of the layer an error. A marker
+  shape GeoServer does not know, such as a heart, is now refused by name.
+- **Fixed.** A style from QGIS that loses something on the way says so: sizes
+  in map units, data-defined values, the opacity of a symbol, dense patterns.
+- **Fixed.** Apply style shows the hatched fills of a style as lines in QGIS.
+  They were dots. The opacity of the style replaces the one of the layer.
+- **Fixed.** **Push style to GeoServer…** no longer takes a WMS, WMTS or XYZ
+  layer. It uploaded an empty style and reported a success, and GeoServer then
+  drew nothing for the layer.
+- **Fixed.** Push style and Apply style find a layer under the name Publish
+  gave it: *Cycle routes (2024)* is `Cycle_routes_2024` on the server.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

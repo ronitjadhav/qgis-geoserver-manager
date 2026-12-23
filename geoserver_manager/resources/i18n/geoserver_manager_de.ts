@@ -4964,6 +4964,36 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <translation>GeoServer akzeptiert mit einem Stil nur Grafiken im Format SVG, PNG, JPEG, BMP und GIF. Konvertieren Sie diese in eines dieser Formate: {}</translation>
     </message>
     <message>
+        <location filename="../../toolbelt/sld.py" line="377" />
+        <source>'{}' is an image from a web service, or its source is missing. It has no data or style to send.</source>
+        <translation>'{}' ist ein Bild aus einem Webdienst, oder die Quelle fehlt. Es gibt keine Daten und keinen Stil zum Senden.</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="557" />
+        <source>sizes in map units</source>
+        <translation>Größen in Karteneinheiten</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="558" />
+        <source>data-defined values</source>
+        <translation>datendefinierte Werte</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="559" />
+        <source>symbol opacity</source>
+        <translation>Deckkraft des Symbols</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="560" />
+        <source>dense fill patterns</source>
+        <translation>dichte Füllmuster</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="566" />
+        <source>GeoServer draws '{}' without a part of its QGIS style: {}.</source>
+        <translation>GeoServer zeichnet '{}' ohne einen Teil des QGIS-Stils: {}.</translation>
+    </message>
+    <message>
         <location filename="../../toolbelt/sld.py" line="356" />
         <source>QGIS could not write all of it as SLD: {}.</source>
         <translation>QGIS konnte nicht alles als SLD schreiben: {}.</translation>
@@ -4972,6 +5002,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <location filename="../../toolbelt/sld.py" line="362" />
         <source>QGIS exported no SLD for '{}'. Its symbology probably has no SLD equivalent.</source>
         <translation>QGIS hat für '{}' kein SLD exportiert. Seine Symbolisierung hat wahrscheinlich keine Entsprechung in SLD.</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="619" />
+        <source>GeoServer cannot draw these marker shapes: {}. Choose others in QGIS.</source>
+        <translation>GeoServer kann diese Markerformen nicht zeichnen: {}. Wählen Sie in QGIS andere.</translation>
     </message>
 </context><context>
     <name>StyleTabMixin</name>

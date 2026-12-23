@@ -17,6 +17,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from qgis.core import Qgis
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -2045,6 +2046,18 @@ class TestStyleFromQgis(unittest.TestCase):
         self.assertIs(self.dlg._matching_project_layer("roads", layers), roads)
         self.assertIs(self.dlg._matching_project_layer("topp:rivers", layers), rivers)
         self.assertIsNone(self.dlg._matching_project_layer("nothing", layers))
+        # Then under the name Publish gives a layer, which was not found.
+        routes = point_layer("Cycle routes (2024)")
+        layers.append(routes)
+        self.assertIs(
+            self.dlg._matching_project_layer("Cycle_routes_2024", layers), routes
+        )
+        layers.append(point_layer("道路"))  # published as "layer": no match
+        self.assertIsNone(self.dlg._matching_project_layer("layer", layers))
+        layers.append(point_layer("cycle_routes_2024"))
+        self.assertIs(
+            self.dlg._matching_project_layer("Cycle_routes_2024", layers), layers[-1]
+        )
 
     def test_the_push_creates_the_style_and_assigns_it_qualified(self):
         self.add_layer("tasmania_roads")
@@ -2102,6 +2115,14 @@ class TestStyleFromQgis(unittest.TestCase):
         self.assertEqual(
             (verb, path), ("PUT", "/rest/workspaces/topp/styles/tasmania_roads.sld")
         )
+
+    def test_what_the_sld_leaves_out_is_said_after_the_success(self):
+        layer = self.add_layer("tasmania_roads")
+        layer.renderer().symbol().setSizeUnit(Qgis.RenderUnit.MapUnits)
+        self.push(["tasmania_roads", "topp", "VECTOR", "taz_shapes", "simple_roads"])
+        self.assertEqual(len(self.messages["success"]), 1)
+        self.assertEqual(len(self.messages["warning"]), 1)
+        self.assertIn("sizes in map units", self.messages["warning"][0])
 
     def test_the_style_name_is_the_layers_and_can_be_changed(self):
         self.add_layer("tasmania_roads")
@@ -2387,6 +2408,21 @@ class TestPublishQgisLayer(unittest.TestCase):
             ("set_default", "Roads_2024", "topp", "topp:Roads_2024"),
             self.dlg.gs.style_calls,
         )
+
+    def test_what_the_sld_leaves_out_is_said_after_the_success(self):
+        layer = self.add_layer()
+        layer.renderer().symbol().setSizeUnit(Qgis.RenderUnit.MapUnits)
+        said = []
+        self.dlg.show_success_message = lambda text: said.append(("success", text))
+        self.dlg.show_warning_message = lambda text: said.append(("warning", text))
+        self.dlg._publish_qgis_layer(self.values(with_style=True))
+        self.assertEqual([kind for kind, _text in said], ["success", "warning"])
+        self.assertIn("sizes in map units", said[1][1])
+        # Without its style, nothing is lost.
+        said.clear()
+        self.dlg.gs = GpkgPublishFakeGS()
+        self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual([kind for kind, _text in said], ["success"])
 
     def test_an_existing_datastore_is_refused_unless_replace_is_ticked(self):
         self.add_layer()

@@ -12,6 +12,7 @@ Usage from the repo root folder:
 """
 
 import io
+import re
 import shutil
 import tempfile
 import zipfile
@@ -20,22 +21,32 @@ from pathlib import Path
 from qgis.core import (
     Qgis,
     QgsCategorizedSymbolRenderer,
+    QgsCoordinateReferenceSystem,
     QgsFeature,
+    QgsFillSymbol,
     QgsFontMarkerSymbolLayer,
     QgsGeometry,
+    QgsLinePatternFillSymbolLayer,
+    QgsLineSymbol,
+    QgsMarkerLineSymbolLayer,
     QgsMarkerSymbol,
     QgsPalLayerSettings,
     QgsPointXY,
     QgsProject,
+    QgsProperty,
     QgsRasterLayer,
     QgsRendererCategory,
+    QgsSimpleMarkerSymbolLayerBase,
     QgsSingleSymbolRenderer,
     QgsSvgMarkerSymbolLayer,
+    QgsSymbolLayer,
+    QgsTextFormat,
     QgsVectorLayer,
     QgsVectorLayerSimpleLabeling,
 )
 from qgis.testing import start_app, unittest
 
+from geoserver_manager.toolbelt import sld as sld_tools
 from geoserver_manager.toolbelt.sld import (
     apply_sld_to_layer,
     icon_package,
@@ -72,6 +83,33 @@ def raster_layer(folder):
         "ncols 2\nnrows 2\nxllcorner 0\nyllcorner 0\ncellsize 1\n1 2\n3 4\n"
     )
     return QgsRasterLayer(str(grid), "dem")
+
+
+def image_layer(name="basemap"):
+    """An XYZ layer, which is an image from a web service. Nothing is fetched."""
+    return QgsRasterLayer(
+        "type=xyz&url=http://localhost:9/{z}/{x}/{y}.png", name, "wms"
+    )
+
+
+def drawn_by(symbol, opacity=1.0):
+    """A layer of the symbol's kind, drawn with it."""
+    kinds = {QgsMarkerSymbol: "Point", QgsLineSymbol: "LineString"}
+    kind = kinds.get(type(symbol), "Polygon")
+    layer = QgsVectorLayer(f"{kind}?crs=EPSG:2056&field=n:double", "sites", "memory")
+    layer.setRenderer(QgsSingleSymbolRenderer(symbol))
+    layer.setOpacity(opacity)
+    return layer
+
+
+def hatched(angle):
+    """A fill of lines at this angle, 10 pixels (of 0.28 mm) apart."""
+    lines = QgsLinePatternFillSymbolLayer()
+    lines.setLineAngle(angle)
+    lines.setDistance(2.8)
+    symbol = QgsFillSymbol()
+    symbol.changeSymbolLayer(0, lines)
+    return symbol
 
 
 def point_layer(name, colour="#3388ff"):
@@ -270,6 +308,304 @@ class TestIconsAndFontsInTheExport(unittest.TestCase):
         self.assertIn('xlink:href="towns_anchor.svg', inside)
 
 
+class TestHatches(unittest.TestCase):
+    """GeoServer drew nothing for the names QGIS gives a hatch: "horline" with
+    a rotation, "slash", "backslash" (2.28.5 and 3.0.2)."""
+
+    def test_lines_go_out_as_geoserver_draws_them(self):
+        for angle, name, size in (
+            (0, "shape://horline", 10),
+            (90, "shape://vertline", 10),
+            (45, "wkt://LINESTRING(-0.5000 -0.5, 0.5000 0.5)", 14.14),
+            (-45, "wkt://LINESTRING(0.5000 -0.5, -0.5000 0.5)", 14.14),
+            (30, "wkt://LINESTRING(-0.8660 -0.5, 0.8660 0.5)", 11.55),
+            # No tile thousands of pixels wide for a line that is almost level.
+            (179.99, "shape://horline", 10),
+        ):
+            with self.subTest(angle=angle):
+                sld = layer_to_sld(drawn_by(hatched(angle)))
+                self.assertIn(f"<se:WellKnownName>{name}</se:WellKnownName>", sld)
+                self.assertIn(f"<se:Size>{size:.2f}</se:Size>", sld)
+                self.assertNotIn("Rotation", sld)
+
+    def test_a_brush_goes_out_with_the_size_of_its_tile(self):
+        """In pixels: in a symbol in map units, a bare 8 is 8 metres."""
+        for style, name in (
+            ("horizontal", "horline"),
+            ("vertical", "vertline"),
+            ("b_diagonal", "slash"),
+            ("f_diagonal", "backslash"),
+            ("cross", "plus"),
+            ("diagonal_x", "times"),
+        ):
+            with self.subTest(style):
+                symbol = QgsFillSymbol.createSimple({"style": style})
+                sld = layer_to_sld(drawn_by(symbol))
+                self.assertIn(f">shape://{name}</se:WellKnownName>", sld)
+                self.assertIn('name="stroke-width">1px</se:SvgParameter>', sld)
+                self.assertIn("<se:Size>8px</se:Size>", sld)
+
+    def test_qgis_reads_its_lines_back(self):
+        """It read level lines, and every name GeoServer knows, as circles."""
+        for angle in (0, 30, 45, 90, 135, 170):
+            with self.subTest(angle=angle):
+                self.check(layer_to_sld(drawn_by(hatched(angle))), angle, 10)
+        brush = drawn_by(QgsFillSymbol.createSimple({"style": "horizontal"}))
+        self.check(layer_to_sld(brush), 0, 8)
+
+    def test_qgis_reads_the_lines_of_a_style_made_for_geoserver(self):
+        for name, size, angle, distance in (
+            ("shape://horline", "10", 0, 10),
+            ("shape://vertline", "10px", 90, 10),
+            ("shape://slash", "<Literal>10</Literal>", 45, 7.07),
+            ("shape://backslash", "<Literal>10px</Literal>", 135, 7.07),
+        ):
+            for prefix in ("", "sld:"):
+                with self.subTest(name, prefix=prefix):
+                    text = (
+                        '<StyledLayerDescriptor version="1.0.0"'
+                        ' xmlns="http://www.opengis.net/sld">'
+                        "<NamedLayer><Name>a</Name><UserStyle><FeatureTypeStyle>"
+                        "<Rule><PolygonSymbolizer><Fill><GraphicFill><Graphic><Mark>"
+                        f"<WellKnownName>{name}</WellKnownName><Stroke>"
+                        '<CssParameter name="stroke">#ff0000</CssParameter></Stroke>'
+                        f"</Mark><Size>{size}</Size></Graphic></GraphicFill></Fill>"
+                        "</PolygonSymbolizer></Rule></FeatureTypeStyle></UserStyle>"
+                        "</NamedLayer></StyledLayerDescriptor>"
+                    )
+                    text = re.sub(r"<(/?)(?=\w)", rf"<\1{prefix}", text)
+                    if prefix:
+                        text = text.replace("xmlns=", "xmlns:sld=")
+                    self.check(text, angle, distance)
+
+    def check(self, sld, angle, distance):
+        """The SLD, applied, draws lines at this angle and distance."""
+        layer = drawn_by(QgsFillSymbol.createSimple({}))
+        ok, message = apply_sld_to_layer(layer, sld)
+        self.assertTrue(ok, message)
+        lines = layer.renderer().symbol().symbolLayer(0)
+        self.assertEqual(lines.layerType(), "LinePatternFill")
+        self.assertAlmostEqual(lines.lineAngle() % 180, angle, delta=0.1)
+        self.assertAlmostEqual(lines.distance(), distance, delta=0.05)
+
+
+class TestMarkerShapes(unittest.TestCase):
+    # What GeoServer 2.28.5 and 3.0.2 draw as QGIS does.
+    DRAWN = {
+        *("arrowhead circle cross2 diamond equilateral_triangle").split(),
+        *("filled_arrowhead hexagon line pentagon square star triangle").split(),
+        *("qgis://arrow qgis://cross qgis://crossfill qgis://halfsquare").split(),
+        *("qgis://diagonalhalfsquare qgis://quartersquare qgis://semicircle").split(),
+        *("qgis://lefthalftriangle qgis://righthalftriangle").split(),
+        *("qgis://quartercircle qgis://thirdcircle").split(),
+    }
+
+    def test_a_shape_is_sent_as_geoserver_draws_it_or_refused(self):
+        """GeoServer drew "arrow" and "cross" as other shapes, and refused each
+        map of a layer with "semi_circle" or "heart"."""
+        sent, refused = set(), set()
+        for shape in Qgis.MarkerShape:
+            name = QgsSimpleMarkerSymbolLayerBase.encodeShape(shape)
+            layer = drawn_by(QgsMarkerSymbol.createSimple({"name": name}))
+            with self.subTest(name):
+                try:
+                    sld = layer_to_sld(layer)
+                except RuntimeError as refusal:
+                    self.assertIn(f": {name}.", str(refusal))
+                    refused.add(name)
+                    continue
+                sent.update(re.findall(r"WellKnownName>([^<]+)</", sld))
+                # Applied to a layer, it is the same shape again.
+                target = point_layer("target")
+                self.assertTrue(apply_sld_to_layer(target, sld)[0])
+                read = target.renderer().symbol().symbolLayer(0).shape()
+                self.assertEqual(QgsSimpleMarkerSymbolLayerBase.encodeShape(read), name)
+        self.assertEqual(sent, self.DRAWN)
+        self.assertEqual(len(refused), 14, refused)
+
+
+class TestLayerOpacity(unittest.TestCase):
+    """QGIS leaves the layer's opacity out of the SLD."""
+
+    def test_it_goes_out_in_each_colour(self):
+        symbol = QgsFillSymbol.createSimple({"color": "255,0,0,128"})
+        sld = layer_to_sld(drawn_by(symbol, opacity=0.4))
+        self.assertIn('name="fill-opacity">0.2</se:SvgParameter>', sld)
+        self.assertIn('name="stroke-opacity">0.4</se:SvgParameter>', sld)
+        self.assertNotIn("-opacity", layer_to_sld(drawn_by(hatched(0))))
+        lines = layer_to_sld(drawn_by(hatched(0), opacity=0.4))
+        self.assertIn('name="stroke-opacity">0.4</se:SvgParameter>', lines)
+
+    def test_it_goes_out_on_an_icon(self):
+        symbol = QgsMarkerSymbol()
+        symbol.changeSymbolLayer(0, QgsSvgMarkerSymbolLayer("gpsicons/plane.svg"))
+        sld = layer_to_sld(drawn_by(symbol, opacity=0.4))
+        self.assertRegex(sld, r"</se:Mark>\s*<se:Opacity>0.4</se:Opacity><se:Size>")
+
+    def test_the_labels_keep_theirs_as_in_qgis(self):
+        layer = point_layer("towns")
+        settings = QgsPalLayerSettings()
+        settings.fieldName = "kind"
+        layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+        layer.setLabelsEnabled(True)
+        labels = re.compile(r"<se:TextSymbolizer.*</se:TextSymbolizer>", re.DOTALL)
+        plain = labels.search(layer_to_sld(layer)).group(0)
+        layer.setOpacity(0.4)
+        sld = layer_to_sld(layer)
+        self.assertEqual(labels.search(sld).group(0), plain)
+        self.assertIn('name="fill-opacity">0.4</se:SvgParameter>', sld)
+
+    def test_a_style_applied_back_gives_the_layer_its_opacity_again(self):
+        """Not in the colours too: QGIS would fade it twice. And QGIS reads no
+        opacity of an icon, which was opaque then."""
+        see_through = QgsMarkerSymbol.createSimple({"color": "255,0,0,128"})
+        icon = QgsMarkerSymbol()
+        icon.changeSymbolLayer(0, QgsSvgMarkerSymbolLayer("gpsicons/plane.svg"))
+        see_through.appendSymbolLayer(icon.symbolLayer(0).clone())
+        for symbol in (see_through, icon):
+            layer = drawn_by(symbol.clone(), opacity=0.4)
+            sld = layer_to_sld(layer)
+            # QGIS writes an image without the mark that stands in for an SVG.
+            alone = re.sub("<se:Mark>.*?</se:Mark>", "", sld, flags=re.DOTALL)
+            for text in (sld, alone):
+                layer.setOpacity(1)  # as in another project
+                self.assertTrue(apply_sld_to_layer(layer, text)[0])
+                self.assertEqual(layer.opacity(), 0.4)
+                self.assertEqual(layer.renderer().symbol().opacity(), 1)
+        layer = drawn_by(see_through.clone(), opacity=0.4)
+        apply_sld_to_layer(layer, layer_to_sld(layer))
+        colour = layer.renderer().symbol().symbolLayer(0).color()
+        self.assertAlmostEqual(colour.alphaF(), 0.5, delta=0.01)
+
+    def test_a_style_with_an_opacity_of_its_own_is_not_faded_twice(self):
+        symbol = QgsFillSymbol.createSimple({"color": "255,0,0,128"})
+        sld = layer_to_sld(drawn_by(symbol))
+        # GeoServer writes a number as an ogc:Literal, too.
+        literal = re.sub(
+            r'(-opacity">)([\d.]+)', r"\1<ogc:Literal>\2</ogc:Literal>", sld
+        )
+        self.assertIn("Literal", literal)
+        layer = drawn_by(QgsFillSymbol.createSimple({}))
+        for text in (sld, literal):
+            layer.setOpacity(0.4)
+            self.assertTrue(apply_sld_to_layer(layer, text)[0])
+            self.assertEqual(layer.opacity(), 1)
+            colour = layer.renderer().symbol().symbolLayer(0).fillColor()
+            self.assertAlmostEqual(colour.alphaF(), 0.5, delta=0.01)
+        # A style without one leaves the layer's as it is.
+        plain = layer_to_sld(drawn_by(QgsFillSymbol.createSimple({})))
+        layer.setOpacity(0.7)
+        self.assertTrue(apply_sld_to_layer(layer, plain)[0])
+        self.assertEqual(layer.opacity(), 0.7)
+
+
+class TestWhatAnSldLeavesOut(unittest.TestCase):
+    """Sizes in map units, data-defined values, a symbol's opacity and a dense
+    brush went out as something else, or not at all, without a word."""
+
+    def setUp(self):
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        project.setCrs(QgsCoordinateReferenceSystem("EPSG:2056"))
+
+    def lost(self, layer):
+        return sld_tools.lost_in_sld(layer)
+
+    def test_a_style_an_sld_carries_is_no_warning(self):
+        self.assertEqual(self.lost(point_layer("towns")), "")
+        self.assertEqual(self.lost(drawn_by(hatched(45), opacity=0.4)), "")
+        see_through = QgsFillSymbol.createSimple({})
+        see_through.setOpacity(0.5)
+        self.assertEqual(self.lost(drawn_by(see_through)), "")
+        # QGIS 4.2 keeps the blank segments of each marker line in map units.
+        line = QgsLineSymbol()
+        line.changeSymbolLayer(0, QgsMarkerLineSymbolLayer())
+        layer = drawn_by(line)
+        self.assertEqual(self.lost(layer), "")
+        markers = layer.renderer().symbol().symbolLayer(0)
+        markers.setIntervalUnit(Qgis.RenderUnit.MapUnits)
+        self.assertIn("sizes in map units", self.lost(layer))
+
+    def test_sizes_in_map_units(self):
+        symbol = QgsMarkerSymbol.createSimple({"size": "30"})
+        symbol.setSizeUnit(Qgis.RenderUnit.MapUnits)
+        said = self.lost(drawn_by(symbol))
+        self.assertIn("'sites'", said)
+        self.assertIn("sizes in map units", said)
+        # With all of the symbol in them, QGIS writes the unit, as metres.
+        symbol = QgsMarkerSymbol.createSimple({"size": "30"})
+        symbol.setOutputUnit(Qgis.RenderUnit.MapUnits)
+        layer = drawn_by(symbol)
+        self.assertIn(
+            'uom="http://www.opengeospatial.org/se/units/metre"', layer_to_sld(layer)
+        )
+        self.assertEqual(self.lost(layer), "")
+        QgsProject.instance().setCrs(QgsCoordinateReferenceSystem("EPSG:4326"))
+        self.assertIn("sizes in map units", self.lost(layer))
+
+    def test_the_symbol_inside_a_pattern_counts(self):
+        symbol = hatched(45)
+        line = symbol.symbolLayer(0).subSymbol()
+        line.setWidthUnit(Qgis.RenderUnit.MapUnits)
+        self.assertIn("sizes in map units", self.lost(drawn_by(symbol)))
+
+    def test_data_defined_values(self):
+        symbol = QgsMarkerSymbol.createSimple({})
+        part = symbol.symbolLayer(0)
+        turned = QgsProperty.fromExpression('"n" * 10')
+        part.setDataDefinedProperty(QgsSymbolLayer.Property.Angle, turned)
+        # A marker's rotation is the one QGIS writes.
+        self.assertEqual(self.lost(drawn_by(symbol.clone())), "")
+        part.setDataDefinedProperty(QgsSymbolLayer.Property.Size, turned)
+        self.assertIn("data-defined values", self.lost(drawn_by(symbol)))
+
+    def test_labels_count_too(self):
+        layer = point_layer("towns")
+        settings = QgsPalLayerSettings()
+        settings.fieldName = "kind"
+        text = QgsTextFormat()
+        text.setSizeUnit(Qgis.RenderUnit.MapUnits)
+        settings.setFormat(text)
+        settings.dataDefinedProperties().setProperty(
+            QgsPalLayerSettings.Property.Color, QgsProperty.fromValue("#ff0000")
+        )
+        layer.setLabeling(QgsVectorLayerSimpleLabeling(settings))
+        self.assertEqual(self.lost(layer), "")  # not shown, so not sent
+        layer.setLabelsEnabled(True)
+        said = self.lost(layer)
+        self.assertIn("sizes in map units, data-defined values", said)
+
+    def test_opacity_and_dense_patterns(self):
+        symbol = QgsMarkerSymbol.createSimple({})
+        symbol.setOpacity(0.5)
+        self.assertIn("symbol opacity", self.lost(drawn_by(symbol)))
+        dense = QgsFillSymbol.createSimple({"style": "dense4"})
+        self.assertIn("dense fill patterns", self.lost(drawn_by(dense)))
+
+    def test_a_raster_is_none_of_its_business(self):
+        folder = tempfile.mkdtemp(prefix="gsm_test_")
+        self.addCleanup(shutil.rmtree, folder)
+        self.assertEqual(self.lost(raster_layer(folder)), "")
+
+
+class TestNothingToSend(unittest.TestCase):
+    def test_an_image_is_refused(self):
+        """QGIS wrote an empty RasterSymbolizer for it, and the layer on the
+        server drew nothing from then on, under a success message."""
+        with self.assertRaises(RuntimeError) as raised:
+            layer_to_sld(image_layer("orthophoto"))
+        self.assertIn("'orthophoto' is an image", str(raised.exception))
+
+    def test_a_document_without_a_style_is_refused(self):
+        """A table, or a vector layer whose source is missing."""
+        table = QgsVectorLayer("NoGeometry?field=k:int", "owners", "memory")
+        missing = QgsVectorLayer("/none/roads.gpkg", "roads", "ogr")
+        for layer in (table, missing):
+            with self.subTest(layer.name()), self.assertRaises(RuntimeError) as raised:
+                layer_to_sld(layer)
+            self.assertIn(f"no SLD for '{layer.name()}'", str(raised.exception))
+
+
 class TestApplySldToLayer(unittest.TestCase):
     def test_a_style_exported_from_one_layer_lands_on_another(self):
         source = point_layer("source", colour="#ff0000")
@@ -364,6 +700,14 @@ class TestStyleableProjectLayers(unittest.TestCase):
         self.assertEqual(set(styleable_project_layers()), {vector, raster})
         self.assertEqual(styleable_project_layers(rasters=False), [vector])
         self.assertFalse(apply_sld_to_layer(raster, layer_to_sld(vector))[0])
+
+    def test_a_raster_without_data_is_left_out(self):
+        """An image from a web service, and a raster whose source is missing:
+        QGIS crashed on writing the style of that one."""
+        vector = point_layer("towns")
+        missing = QgsRasterLayer("/none/dem.tif", "dem", "gdal")
+        QgsProject.instance().addMapLayers([vector, image_layer(), missing])
+        self.assertEqual(styleable_project_layers(), [vector])
 
 
 # ############################################################################
