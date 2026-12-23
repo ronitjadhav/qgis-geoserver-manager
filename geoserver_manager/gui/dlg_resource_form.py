@@ -79,8 +79,8 @@ Field options:
     - visible (bool): initial visibility (default True)
     - max_height / min_height (int): a "textarea", "list", "keyvalue" or
       "table"'s height bounds. A textarea is at most 120 px by default, a
-      list 160 and a key/value list 200; a table is uncapped. None uncaps:
-      the widget then grows with the dialog, as a style's body does
+      list 160 and a key/value list 200. A table and a "code" textarea are
+      uncapped: they grow with the dialog
     - code (bool or str): a "textarea" of markup, in QGIS's code editor:
       "xml", "css" or "json" highlight it, True is plain (a log)
     - wide (bool): span the whole form, without a label beside the widget
@@ -102,7 +102,7 @@ from qgis.gui import (
     QgsProjectionSelectionDialog,
     QgsScrollArea,
 )
-from qgis.PyQt.QtCore import QCoreApplication, QMetaType, QSize, Qt
+from qgis.PyQt.QtCore import QCoreApplication, QEvent, QMetaType, QSize, Qt, QTimer
 from qgis.PyQt.QtGui import QPixmap
 from qgis.PyQt.QtWidgets import (
     QCheckBox,
@@ -188,7 +188,8 @@ class _FormPage(QgsScrollArea):
         form.setAutoFillBackground(False)
 
     def sizeHint(self):  # noqa: N802 (Qt's own spelling)
-        return self.widget().sizeHint()
+        frame = 2 * self.frameWidth()  # QGIS's dark themes draw one
+        return self.widget().sizeHint() + QSize(frame, frame)
 
     def minimumSizeHint(self):  # noqa: N802
         width = self.widget().minimumSizeHint().width()
@@ -231,6 +232,9 @@ class ResourceFormDialog(QDialog):
         self._fields = fields
         self._validate = validate
         self._opened_with = None  # the values as shown, taken when first shown
+        self._grow_soon = QTimer(self)
+        self._grow_soon.setSingleShot(True)
+        self._grow_soon.timeout.connect(self._grow)
         self._widgets = {}  # key -> widget
         self._row_widgets = {}  # key -> (label_widget, wrapper_widget) for visibility
         # Keys hidden on purpose. Tracked explicitly because Qt reports every
@@ -350,6 +354,11 @@ class ResourceFormDialog(QDialog):
             wrapper.addWidget(widget)
 
             help_text = field.get("help")
+            for named in {widget, widget.focusProxy() or widget}:
+                named.setAccessibleName(field["label"])  # for a screen reader
+                named.setAccessibleDescription(help_text or "")
+            if isinstance(widget, QCheckBox):
+                label.mouseReleaseEvent = lambda _event, box=widget: box.click()
             if help_text:
                 help_label = QLabel(help_text)
                 help_label.setTextFormat(Qt.TextFormat.PlainText)
@@ -459,11 +468,12 @@ class ResourceFormDialog(QDialog):
             if value:
                 w.setText(str(value))
             w.setReadOnly(read_only)
-            self._grows(w, field, min_height=None, max_height=120)
+            self._grows(w, field, min_height=None)
             return w
 
         if ftype == "textarea":
             w = QPlainTextEdit()
+            w.setTabChangesFocus(True)
             self._grows(w, field, min_height=None, max_height=120)
             if value:
                 w.setPlainText(str(value))
@@ -493,6 +503,7 @@ class ResourceFormDialog(QDialog):
             view = w.findChild(QTableView)
             if view is not None:  # a lone "Value" header over a list of words
                 view.horizontalHeader().hide()
+            self._let_tab_leave(w)
             w.setReadOnly(read_only)
             self._grows(w, field, max_height=160)
             # QGIS's own .ui sets 300 px, wider than the form's field column:
@@ -508,6 +519,7 @@ class ResourceFormDialog(QDialog):
                 {str(k): "" if v is None else str(v) for k, v in (value or {}).items()}
             )
             self._fit_keys(w)
+            self._let_tab_leave(w)
             w.setReadOnly(read_only)
             self._grows(w, field, max_height=200)
             w.setMinimumWidth(0)  # as for "list": its buttons stay in view
@@ -606,6 +618,22 @@ class ResourceFormDialog(QDialog):
                 edit.setText(dialog.crs().authid())
 
         action.triggered.connect(pick)
+
+    @staticmethod
+    def _let_tab_leave(widget):
+        """Tab goes on to the next field, as from any other one.
+
+        QGIS's lists open an editor on each row the focus enters, and Tab in
+        an editor goes to the next row: the keyboard never came out again. A
+        double click, F2 or typing opens it now; "+" still opens it at once.
+        """
+        for view in widget.findChildren(QTableView):
+            view.setTabKeyNavigation(False)
+            view.setEditTriggers(
+                QTableView.EditTrigger.DoubleClicked
+                | QTableView.EditTrigger.EditKeyPressed
+                | QTableView.EditTrigger.AnyKeyPressed
+            )
 
     @staticmethod
     def _fit_keys(widget):
@@ -731,6 +759,8 @@ class ResourceFormDialog(QDialog):
             # page yet while the form is being built.
             if key in self._field_page:
                 self._field_page[key].updateGeometry()
+            if visible and self.isVisible():
+                self._grow_soon.start(0)  # once, after the last of them
         if visible:
             self._hidden_keys.discard(key)
         else:
@@ -828,11 +858,23 @@ class ResourceFormDialog(QDialog):
         if self._opened_with is None:
             # After the tab wired and filled the form, before any typing.
             self._opened_with = self.get_values()
-        needed = self.needed_height()
-        screen = self.screen().availableGeometry().height() if self.screen() else needed
-        if self.height() < needed:
-            self.resize(self.width(), min(needed, screen))
+        self._grow()
         self._focus_first_field()
+
+    def _grow(self):
+        """As tall as the form needs, up to the screen."""
+        # A field shown a moment ago: its height reaches the window level by
+        # level, one event each.
+        QCoreApplication.sendPostedEvents(None, QEvent.Type.LayoutRequest)
+        needed = self.needed_height()
+        if self.height() >= needed or self.screen() is None:
+            return
+        area = self.screen().availableGeometry()
+        title_bar = self.frameGeometry().height() - self.height()
+        self.resize(self.width(), min(needed, area.height() - title_bar))
+        below = self.frameGeometry().bottom() - area.bottom()
+        if below > 0:
+            self.move(self.x(), max(self.y() - below, area.top()))
 
     def _focus_first_field(self):
         """Put the cursor in the first field there is to type in.

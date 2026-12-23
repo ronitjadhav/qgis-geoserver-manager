@@ -81,6 +81,7 @@ class ListTable(QWidget):
         self.table = QTableWidget(0, len(self._columns))
         self.table.setHorizontalHeaderLabels([c["label"] for c in self._columns])
         self.table.verticalHeader().setVisible(False)
+        self.table.setTabKeyNavigation(False)  # Tab goes to the next field
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         header = self.table.horizontalHeader()

@@ -47,7 +47,9 @@ to work on them, and links to the page that teaches each practice.
   the widget's own palette, with a light or a dark variant.
   `tests/qgis/test_ux.py` asserts that each one clears WCAG's 3:1 contrast
   floor against the window colour in both themes. A prettier colour that
-  cannot be read fails the suite.
+  cannot be read fails the suite. The help text is the window's own text at
+  60 %, and not the palette's `PlaceholderText`. The dark themes of QGIS set
+  that one for their input boxes, and on the form it could not be read.
 - **Every hook into QGIS is undone in `unload()`.** `LayerTreeMenu` connects
   `QgsLayerTreeView.contextMenuAboutToShow` in `initGui` and disconnects it in
   `unload()`, before the dialog is destroyed. This repository is developed

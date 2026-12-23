@@ -580,6 +580,8 @@ through its source, and any other layer by its name.
 | Enter | open the selected row |
 | Del | delete the selected rows |
 | Tab, then Enter or Space | use the button of a row |
+| Tab, in a form | go to the next field, also from a list or a table |
+| F2, in a list of a form | edit the selected row; typing replaces its text |
 
 ## When the connection fails
 
