@@ -2585,7 +2585,7 @@ class TestVectorUploadRunsInATask(unittest.TestCase):
             }
         )
         self.assertIsNotNone(self.dlg._upload)  # the upload slot, not a load
-        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel")
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
 
         waited = 0
         while self.dlg._loading() and waited < 20000:

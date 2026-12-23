@@ -1219,7 +1219,7 @@ class TestRasterUploadRunsInATask(RasterFixture):
             }
         )
         self.assertIsNotNone(self.dlg._upload)  # the upload slot, not a load
-        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel")
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
         self.assertEqual(self.dlg.lbl_page_info.text(), "Uploading…")
 
         waited = 0

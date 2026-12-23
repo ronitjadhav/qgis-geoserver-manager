@@ -1214,8 +1214,6 @@ class TestRenameCopyAndUsage(unittest.TestCase):
         self.assertEqual(len(shown), 2)  # back in the editor with the typed name
 
     def test_used_by_hands_the_waiting_box_a_stop_event(self):
-        import threading
-
         captured = {}
 
         def fetch(action, failure, **kwargs):
@@ -1224,7 +1222,8 @@ class TestRenameCopyAndUsage(unittest.TestCase):
 
         self.dlg._fetch = fetch
         self.dlg._show_style_users(["roads_style", "topp"])
-        self.assertIsInstance(captured.get("stop"), threading.Event)
+        captured["stop"].set()
+        self.assertTrue(captured["stop"].isCanceled())
 
 
 # ############################################################################

@@ -827,7 +827,7 @@ class TestUploadTask(unittest.TestCase):
             return "sent"
 
         self.assertTrue(self.upload(work))
-        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel")
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
         self.assertEqual(self.dlg.lbl_page_info.text(), "Uploading…")
 
         spin_until(lambda: self.done)
@@ -848,6 +848,8 @@ class TestUploadTask(unittest.TestCase):
         self.assertEqual(len(self.dlg._all_rows), 3)
         self.assertIsNotNone(self.dlg._upload)
         self.assertFalse(self.dlg._upload.isCanceled())
+        # Beside another tab's "Loading…", a bare "Cancel" stopped the upload.
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
         self.release.set()
         spin_until(lambda: self.done)
         self.assertEqual((self.done, self.cancelled), (["sent"], []))
@@ -1226,6 +1228,23 @@ class TestReadsOffTheGuiThread(unittest.TestCase):
         self.assertIsNone(value)
         self.assertLess(time.monotonic() - started, 3)
         self.assertEqual(self.errors, [])
+
+    def test_the_box_shows_how_far_a_long_read_is(self):
+        """A sort of 1,500 layers had a bar that only moved to and fro."""
+        landed, seen = threading.Event(), []
+
+        def look():
+            box = QApplication.activeModalWidget()
+            seen.append((box.value(), box.maximum()))
+            landed.set()
+
+        def work(task):
+            task.setProgress(40)
+            return landed.wait(10)
+
+        QTimer.singleShot(600, look)
+        self.assertTrue(self.dlg._fetch_cancellable(work, "failed"))
+        self.assertEqual(seen, [(40, 100)])
 
     def test_a_fast_read_shows_no_box(self):
         with patch("geoserver_manager.gui.dlg_main.QProgressDialog") as box:

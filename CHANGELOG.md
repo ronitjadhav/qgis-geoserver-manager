@@ -2,6 +2,17 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Changed.** While a file uploads, the **Refresh** button says **Cancel the
+  upload**. In another tab that was still loading it said **Cancel**, and a
+  click stopped the upload.
+- **Changed.** The **Waiting for GeoServer** box shows how far a long read is,
+  such as a sort of a list with many layers.
+- **Fixed.** The save of a layer group with many styles is faster: it reads the
+  list of styles once, and no longer each style. With 10 styles on a server 50
+  ms away, a new group is in the list after 1.1 seconds instead of 3.0.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

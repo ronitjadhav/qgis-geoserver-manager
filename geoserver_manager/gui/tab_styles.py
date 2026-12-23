@@ -7,9 +7,7 @@ Used as a mixin for GeoServerMainDialog.
 """
 
 import json
-import threading
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import quote
 
 from qgis.core import Qgis
@@ -1249,13 +1247,9 @@ class StyleTabMixin:
     def _show_style_users(self, row_data):
         """List the layers and layer groups that use a style."""
         name, workspace_name = row_data[0], scope(row_data[1])
-        # The waiting box's Cancel starts no more GETs, as in _complete_rows.
-        stop = threading.Event()
-        halt = SimpleNamespace(isCanceled=stop.is_set, setProgress=lambda _value: None)
-        users = self._fetch(
-            lambda: self._style_users(name, workspace_name, halt),
+        users = self._fetch_cancellable(
+            lambda task: self._style_users(name, workspace_name, task),
             translate("StyleTabMixin", "Failed to find what uses '{}'").format(name),
-            stop=stop,
         )
         if users is None:
             return

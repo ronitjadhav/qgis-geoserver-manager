@@ -119,6 +119,9 @@ class _Stop:
         self._event = event
         self.progress = None
 
+    def set(self):
+        self._event.set()
+
     def isCanceled(self):  # noqa: N802 (QgsTask's spelling)
         return self._event.is_set()
 
@@ -1130,6 +1133,8 @@ class GeoServerMainDialog(
             tooltip = self.tr("Refresh the list from the server (F5)")
         elif self._upload is not None:
             tooltip = self.tr("Cancel the upload")
+            # Beside another tab's "Loading…", a bare Cancel stopped the upload.
+            self.btn_refresh.setText(tooltip)
         elif self._delete is not None:
             tooltip = self.tr("Stop after the current one")
         else:
@@ -2214,8 +2219,8 @@ class GeoServerMainDialog(
         """_fetch for a fan-out: `work(task)` gets a stand-in task whose
         isCanceled() turns true on the waiting box's Cancel, so no more GETs
         start once the user stopped waiting."""
-        stop = threading.Event()
-        return self._fetch(lambda: work(_Stop(stop)), failure_message, stop=stop)
+        stop = _Stop(threading.Event())
+        return self._fetch(lambda: work(stop), failure_message, stop=stop)
 
     def _wait_for(self, action, write=False, stop=None):
         """Run action() in a worker thread and return its value, or raise its error.
@@ -2227,8 +2232,9 @@ class GeoServerMainDialog(
         loop safe: no click can reach the dialog, a form or QGIS while a read
         is outstanding, so nothing can start a second one or clear `self.gs`.
         Cancel raises Abandoned. The request itself runs to the library's
-        own timeout and its answer is dropped. `stop`, a threading.Event, is
-        set on Cancel for work that can stop early (a fan-out). `write` marks
+        own timeout and its answer is dropped. `stop`, a _Stop, is set on
+        Cancel for work that can stop early (a fan-out), and the progress such
+        work reports to it moves the bar of the box. `write` marks
         a save: it still lands after a Cancel, so _run_action says so and the
         tab reloads once the thread ends, showing whether it did; until then
         a _SaveWatch keeps QGIS from quitting before it ends.
@@ -2278,6 +2284,11 @@ class GeoServerMainDialog(
             box.show()
             try:
                 while not done.wait(0.05):
+                    progress = getattr(stop, "progress", None)
+                    if progress is not None:
+                        # Below 100: there the box closes itself.
+                        box.setMaximum(100)
+                        box.setValue(min(99, int(progress)))
                     QCoreApplication.processEvents()
                     # A result that landed meanwhile is kept, Cancel or not.
                     if box.wasCanceled() and not done.is_set():
