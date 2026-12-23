@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from qgis.core import QgsProject
+from qgis.core import Qgis, QgsProject
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
 from qgis.testing import start_app, unittest
 
@@ -569,9 +569,15 @@ class TestStyleFromQgisLayer(unittest.TestCase):
                 self.get_widget("qgis_layer").setLayer(layer)
                 return QDialog.DialogCode.Accepted
 
+        layer.renderer().symbol().setSizeUnit(Qgis.RenderUnit.MapUnits)
+        said = []
+        self.dlg.show_warning_message = said.append
         self.dlg.show_error_message = lambda text: self.fail(text)
         with patch.object(tab_styles, "ResourceFormDialog", Uploading):
             self.dlg._add_style()
+        # What an SLD does not carry is said, once.
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("sizes in map units", said[0])
         posts = [call for call in self.dlg.gs.calls if call[0] == "POST"]
         self.assertFalse(any(c[0] == "definition" for c in self.dlg.gs.calls))
         ((_verb, path, kwargs),) = posts

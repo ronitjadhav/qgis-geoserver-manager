@@ -18,6 +18,7 @@ from qgis.testing import start_app, unittest
 
 # project
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
+from tests.qgis.test_sld import image_layer
 
 start_app()
 
@@ -788,6 +789,16 @@ class TestLayersNamedAlike(unittest.TestCase):
             combo.setCurrentIndex(index)
             picked.add(form.get_values()["layer"].id())
         self.assertEqual(picked, {first.id(), second.id()})
+
+    def test_an_image_from_a_web_service_is_not_offered(self):
+        """It has no data to publish and no style to upload."""
+        roads = QgsVectorLayer("Point?crs=EPSG:4326", "roads", "memory")
+        self.project.addMapLayers([image_layer(), roads])
+        form = ResourceFormDialog(
+            title="t", fields=[{"key": "layer", "label": "L", "type": "layer"}]
+        )
+        combo = form.get_widget("layer")
+        self.assertEqual([combo.layer(i) for i in range(combo.count())], [roads])
 
 
 class TestLongTextOpensAtItsStart(unittest.TestCase):

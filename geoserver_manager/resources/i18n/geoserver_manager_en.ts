@@ -4958,6 +4958,36 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../toolbelt/sld.py" line="377" />
+        <source>'{}' is an image from a web service, or its source is missing. It has no data or style to send.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="557" />
+        <source>sizes in map units</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="558" />
+        <source>data-defined values</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="559" />
+        <source>symbol opacity</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="560" />
+        <source>dense fill patterns</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="566" />
+        <source>GeoServer draws '{}' without a part of its QGIS style: {}.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../toolbelt/sld.py" line="356" />
         <source>QGIS could not write all of it as SLD: {}.</source>
         <translation type="unfinished" />
@@ -4965,6 +4995,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../toolbelt/sld.py" line="362" />
         <source>QGIS exported no SLD for '{}'. Its symbology probably has no SLD equivalent.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="619" />
+        <source>GeoServer cannot draw these marker shapes: {}. Choose others in QGIS.</source>
         <translation type="unfinished" />
     </message>
 </context><context>

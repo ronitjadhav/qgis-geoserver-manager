@@ -12,7 +12,13 @@ Usage from the repo root folder:
 
 from unittest.mock import patch
 
-from qgis.core import Qgis, QgsLayerTreeModel, QgsProject, QgsVectorLayer
+from qgis.core import (
+    Qgis,
+    QgsLayerTreeModel,
+    QgsProject,
+    QgsRasterLayer,
+    QgsVectorLayer,
+)
 from qgis.gui import QgsLayerTreeView
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, QSize
 from qgis.PyQt.QtGui import QColor, QIcon, QPalette
@@ -23,6 +29,7 @@ from geoserver_manager.gui import layer_tree
 from geoserver_manager.gui.layer_tree import LayerTreeMenu
 from geoserver_manager.plugin_main import GeoServerManagerPlugin
 from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.test_sld import image_layer
 
 start_app()
 
@@ -220,6 +227,16 @@ class MenuCase(unittest.TestCase):
     def texts(self):
         return [message for message, _level in self.iface.bar.messages]
 
+    def select(self, *layers):
+        """The layers selected in the tree, the first one clicked."""
+        self.iface.view.setCurrentLayer(layers[0])
+        selection = self.iface.view.selectionModel()
+        for layer in layers:
+            node = QgsProject.instance().layerTreeRoot().findLayer(layer)
+            selection.select(
+                self.iface.view.node2index(node), selection.SelectionFlag.Select
+            )
+
 
 class TestWhereTheMenuAppears(MenuCase):
     def test_a_map_layer_gets_the_submenu_with_both_entries(self):
@@ -283,15 +300,9 @@ class TestNotConnected(MenuCase):
     def test_a_multi_selection_offers_to_publish_them_all(self):
         self.dlg = connected_dialog(["topp:states"])
         other = QgsVectorLayer("Point?crs=epsg:4326", "rivers", "memory")
-        QgsProject.instance().addMapLayer(other)
-        self.iface.view.setCurrentLayer(self.layer)
-        for node in (self.layer, other):
-            index = self.iface.view.node2index(
-                QgsProject.instance().layerTreeRoot().findLayer(node)
-            )
-            self.iface.view.selectionModel().select(
-                index, self.iface.view.selectionModel().SelectionFlag.Select
-            )
+        image = image_layer()  # nothing of it can be published
+        QgsProject.instance().addMapLayers([other, image])
+        self.select(self.layer, other, image)
         batches = []
         self.dlg._publish_layers = batches.append
         self.dlg._on_nav_changed = lambda index: None
@@ -303,6 +314,22 @@ class TestNotConnected(MenuCase):
         self.assertEqual(len(batches), 1)
         self.assertEqual({layer.name() for layer in batches[0]}, {"states", "rivers"})
         self.dlg.hide()
+
+    def test_a_raster_without_data_offers_no_push_and_no_publish(self):
+        """An image from a web service went out as an empty style, and the
+        layer on the server drew nothing, under a success message."""
+        self.dlg = connected_dialog(["topp:states"])
+        missing = QgsRasterLayer("/none/dem.tif", "dem", "gdal")
+        for layer in (image_layer("states"), missing):
+            with self.subTest(layer.name()):
+                QgsProject.instance().addMapLayer(layer)
+                self.iface.view.setCurrentLayer(layer)
+                push, _pull, publish = [
+                    a for a in self.submenu(self.build()).actions() if a.text()
+                ]
+                for action in (push, publish):
+                    self.assertFalse(action.isEnabled())
+                    self.assertIn("no data or style to send", action.toolTip())
 
     def test_publish_brings_the_dialog_up_on_the_layers_tab(self):
         """The upload reports into the dialog, so the dialog must be showing,
@@ -433,6 +460,23 @@ class TestWhichServerLayer(unittest.TestCase):
         )
         self.assertEqual(LayerTreeMenu.matching_server_layers("nothing", server), [])
 
+    def test_a_layer_is_found_under_the_name_publish_gave_it(self):
+        """Publish names 'Cycle routes (2024)' Cycle_routes_2024, and a push of
+        its style then said that the server has no such layer."""
+        server = ["topp:Cycle_routes_2024", "sf:roads"]
+        self.assertEqual(
+            LayerTreeMenu.matching_server_layers("Cycle routes (2024)", server),
+            ["topp:Cycle_routes_2024"],
+        )
+        # A name without a usable letter is published as "layer": no match.
+        self.assertEqual(LayerTreeMenu.matching_server_layers("道路", ["sf:layer"]), [])
+        # The layer's own name comes first.
+        server.append("sf:Cycle routes (2024)")
+        self.assertEqual(
+            LayerTreeMenu.matching_server_layers("Cycle routes (2024)", server),
+            ["sf:Cycle routes (2024)"],
+        )
+
 
 class TestPush(MenuCase):
     def setUp(self):
@@ -488,6 +532,15 @@ class TestPush(MenuCase):
             self.dlg.pushed[0][1:2] + self.dlg.pushed[0][3:4], ("sf", "archsites")
         )
         self.assertEqual(self.dlg.requests, [])  # no /layers.json GET
+
+    def test_what_the_sld_leaves_out_is_said_after_the_success(self):
+        symbol = self.layer.renderer().symbol()
+        symbol.setSizeUnit(Qgis.RenderUnit.MapUnits)
+        self.push()
+        (_text, done), (lost, level) = self.iface.bar.messages
+        self.assertEqual(done, Qgis.MessageLevel.Success)
+        self.assertEqual(level, Qgis.MessageLevel.Warning)
+        self.assertIn("sizes in map units", lost)
 
     def test_a_kept_style_is_said_not_claimed_as_uploaded(self):
         self.dlg._push_qgis_style = (

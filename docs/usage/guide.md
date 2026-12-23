@@ -216,7 +216,7 @@ WMTS.
 - **A layer from this QGIS project:** the plugin uploads a vector as a
   GeoPackage, and a raster as a GeoTIFF. GeoServer creates the store and the
   layer in one request. The QGIS symbology of a vector becomes its default
-  style.
+  style. See [what a style from QGIS loses](#what-a-style-from-qgis-loses).
 - **A SQL view of a database store:** a layer made from a query on a
   PostGIS store, or on another database store. See [SQL views](#sql-views).
 
@@ -395,13 +395,16 @@ Styles decide how GeoServer draws a layer.
   the SVG and image files its symbols draw. GeoServer takes SVG, PNG, JPEG,
   BMP and GIF files with a style. An icon in another format stops the
   upload, and the message names it, so that you can convert it. What QGIS
-  cannot write as SLD, such as a heatmap, stops the upload with the reason
-  QGIS gives. QGIS 4.2 and newer write a label made from an expression; older
-  versions refuse it. GeoServer refuses a function it does not know, such as
-  `upper`, and the message names it.
+  cannot write as SLD at all, such as a heatmap or a gradient, stops the
+  upload with the reason QGIS gives. QGIS 4.2 and newer write a label made
+  from an expression; older versions refuse it. GeoServer refuses a function
+  it does not know, such as `upper`, and the message names it. Smaller
+  differences do not stop the upload: see
+  [what a style from QGIS loses](#what-a-style-from-qgis-loses).
 
 You pick the QGIS layer from QGIS's own layer list, with the icon of each
-layer. Two layers with the same name are two entries.
+layer. Two layers with the same name are two entries. An image from a web
+service (WMS, WMTS or XYZ) has no style of its own, so the list leaves it out.
 
 CSS, YSLD and MBStyle need their GeoServer extension. Without it, GeoServer
 refuses the style, and the message says so.
@@ -427,7 +430,8 @@ Row actions:
 - **Apply to a QGIS layer** puts the style of the server on a vector layer
   of the project. QGIS cannot load an SLD into a raster layer. The plugin
   fetches the icons of the style from GeoServer. A CSS or YSLD style arrives
-  as GeoServer converts it to SLD.
+  as GeoServer converts it to SLD. When the style has an opacity, it replaces
+  the opacity of the layer, because QGIS applies both.
 - **Save to disk** saves the definition to a file.
 - **Copy** makes a new style from the same definition, under another name or
   in another workspace. The icons and fill images that an SLD points to
@@ -438,6 +442,27 @@ Row actions:
 - **Delete** deletes the style. GeoServer keeps its file in the data
   directory only as a `.bak` backup. Layers that used the style fall back to
   the default style of GeoServer.
+
+### What a style from QGIS loses
+
+SLD holds less than a style in QGIS. The plugin sends hatched fills, marker
+shapes and the opacity of the layer in a form GeoServer draws. For these
+parts of a style, a message after the upload says what GeoServer draws
+without:
+
+| In QGIS | On GeoServer |
+| :------ | :----------- |
+| Sizes in map units | The number becomes pixels. A symbol keeps its sizes when all of them are in map units and the CRS of the project is in metres. |
+| Data-defined values | The fixed value of the symbol. A marker keeps its data-defined rotation. |
+| Opacity of a symbol | Lost, except for a simple fill. The opacity of the layer is kept, except for an SVG fill. |
+| Dense fill patterns | An empty fill. |
+
+GeoServer does not know 14 of the marker shapes of QGIS, such as `heart` and
+`octagon`. With one of them, every map of the layer is an error. So the plugin
+stops the upload, and the message names the shape. Choose another one in QGIS.
+
+Blending modes, draw effects and the grouping of points (cluster,
+displacement) also stay in QGIS. No message says so.
 
 ## Tile cache
 
@@ -551,7 +576,8 @@ Right-click a layer in the **Layers** panel of QGIS to find the
 **GeoServer Manager** submenu:
 
 - **Push style to GeoServer…** sends the symbology of the layer to the
-  matching server layer. You confirm the target and the style name first.
+  matching server layer. You confirm the target and the style name first. See
+  [what a style from QGIS loses](#what-a-style-from-qgis-loses).
 - **Apply style from GeoServer…** puts the style of the server layer on the
   QGIS layer. It is greyed out for a raster layer, because QGIS cannot load
   an SLD into one.
@@ -567,8 +593,13 @@ Right-click a layer in the **Layers** panel of QGIS to find the
   and what was not. The plugin refuses two layers that would get the same
   GeoServer name before anything is sent: rename one in QGIS first.
 
+An image from a web service (WMS, WMTS or XYZ) has no data and no style to
+send. **Push style** and **Publish** are greyed out for it, and the tooltip
+says why. The same goes for a raster whose source is missing.
+
 For the two style entries, the plugin matches a layer loaded from the server
-through its source, and any other layer by its name.
+through its source, and any other layer by its name. The name **Publish**
+gives a layer matches too: *Cycle routes (2024)* finds `Cycle_routes_2024`.
 
 ## Keyboard shortcuts
 

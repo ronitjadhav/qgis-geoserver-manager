@@ -19,7 +19,7 @@ _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
 _RUNS = re.compile(r"_{2,}")
 
 
-def geoserver_name(text):
+def geoserver_name(text, fallback="layer"):
     """A GeoServer-safe name derived from `text`, a QGIS layer name, usually.
 
     Accents are folded ("Rivière" → "Riviere"), anything else outside
@@ -28,7 +28,8 @@ def geoserver_name(text):
     than "_Roads_2024_", except a leading underscore the caller actually
     typed, which is kept. A name left starting with a digit gets one
     underscore in front: an NCName may start with an underscore, so the digit
-    does not have to be thrown away.
+    does not have to be thrown away. `fallback` stands for a name of which
+    nothing is left, such as "道路".
     """
     text = text or ""
     folded = "".join(
@@ -38,7 +39,7 @@ def geoserver_name(text):
     )
     cleaned = _RUNS.sub("_", _UNSAFE.sub("_", folded)).strip("_-.")
     if not cleaned:
-        return "layer"
+        return fallback
     if text.startswith("_"):
         cleaned = f"_{cleaned}"
     elif cleaned[0].isdigit():

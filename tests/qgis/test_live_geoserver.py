@@ -23,7 +23,13 @@ from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import requests
-from qgis.core import QgsProject
+from qgis.core import (
+    Qgis,
+    QgsMarkerSymbol,
+    QgsProject,
+    QgsSimpleMarkerSymbolLayer,
+)
+from qgis.PyQt.QtGui import QImage
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QSpinBox
 from qgis.testing import start_app, unittest
 
@@ -41,6 +47,7 @@ from geoserver_manager.gui import (
 )
 from geoserver_manager.toolbelt.dependencies import ensure_dependencies
 from tests.qgis.sync_dialog import FakePrefs, SyncDialog
+from tests.qgis.test_sld import drawn_by, hatched
 
 start_app()
 
@@ -551,6 +558,71 @@ class TestLiveGeoServer(unittest.TestCase):
         layer = self.get(f"layers/{LAYER}.json")["layer"]
         self.assertEqual(layer["defaultStyle"]["name"], f"{WS}:live_pushed")
         self.assertEqual(self.lists(f"layers/{LAYER}.json", "layer"), kept)
+
+    def push_from_qgis(self, name, layer, **values):
+        """The Layers tab's Style from QGIS, from this layer; the map after it."""
+        layer.setName(name)
+        QgsProject.instance().addMapLayer(layer)
+        self.added_to_qgis.append(layer)
+        with answering(values) as forms:
+            self.dlg._style_from_qgis(self.row("Layers", name))
+        self.assertIs(forms.shown[0]["qgis_layer"], layer)
+        self.assertEqual(len(self.said()), 1)
+        answer = requests.get(
+            f"{URL}/{WS}/wms",
+            params={
+                "service": "WMS",
+                "version": "1.1.1",
+                "request": "GetMap",
+                "layers": f"{WS}:{name}",
+                "styles": f"{WS}:{values['style']}",
+                "srs": "EPSG:26713",
+                "bbox": "589000,4913000,609000,4929000",
+                "width": 250,
+                "height": 200,
+                "format": "image/png",
+                "transparent": "true",
+            },
+            auth=AUTH,
+            timeout=60,
+        )
+        self.assertEqual(answer.headers["content-type"], "image/png", answer.text)
+        image = QImage.fromData(answer.content)
+        return [
+            image.pixelColor(x, y).alpha()
+            for x in range(image.width())
+            for y in range(image.height())
+        ]
+
+    def test_36b_push_a_hatch_with_the_layers_opacity(self):
+        """GeoServer drew nothing of a hatch, and the layer's opacity was lost."""
+        table = {"featureType": {"name": "restricted", "srs": "EPSG:26713"}}
+        path = f"workspaces/{WS}/datastores/shapes/featuretypes.json"
+        self.rest("post", path, json=table)
+        symbol = hatched(45)
+        symbol.symbolLayer(0).setLineWidth(1)
+        drawn = self.push_from_qgis(
+            "restricted", drawn_by(symbol, opacity=0.5), style="live_hatch"
+        )
+        self.assertAlmostEqual(max(drawn), 128, delta=3)
+        share = sum(alpha > 0 for alpha in drawn) / len(drawn)
+        self.assertGreater(share, 0.02)
+
+    def test_36c_push_every_marker_shape_there_is(self):
+        """One shape GeoServer does not know, and the whole map is an error."""
+        symbol = QgsMarkerSymbol()
+        for shape in Qgis.MarkerShape:
+            marker = QgsSimpleMarkerSymbolLayer(shape, 4)
+            try:
+                tab_layers.layer_to_sld(drawn_by(QgsMarkerSymbol([marker.clone()])))
+            except RuntimeError:
+                continue  # refused by its name
+            symbol.appendSymbolLayer(marker)
+        self.assertGreater(symbol.symbolLayerCount(), 20)
+        drawn = self.push_from_qgis(
+            "archsites", drawn_by(symbol), style="live_marks", set_default=False
+        )
+        self.assertEqual(max(drawn), 255)
 
     def test_37_add_the_layer_to_qgis(self):
         for protocol in ("WFS", "WMS", "WMTS"):

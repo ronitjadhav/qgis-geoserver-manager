@@ -15,6 +15,7 @@ write live layer objects (see invariant 9 in docs/development/invariants.md).
 
 import html
 import io
+import math
 import re
 import tempfile
 
@@ -58,6 +59,74 @@ _ZIP_IMAGES = (".svg", ".png", ".jpg", ".bmp", ".gif")
 # A Size that holds only an ogc:Literal, which QGIS reads as 0.
 _LITERAL_SIZE = re.compile(
     r"<((?:\w+:)?Size)>\s*<((?:\w+:)?Literal)>\s*([^<]*?)\s*</\2>\s*</\1>"
+)
+# A number in pixels, of which QGIS reads nothing.
+_PIXELS = re.compile(r"(?<=\d)px(?=\s*</(?:\w+:)?(?:Size|\w+Parameter)>)")
+_MARK_NAME = re.compile(r"(?<=WellKnownName>)\s*([^<]*?)\s*(?=</)")
+# QGIS's marker shapes that GeoServer draws right only as qgis://…: its own
+# "arrow" and "cross" look different, and the others are unknown to it.
+_MARKS = {
+    name: f"qgis://{name.replace('_', '')}"
+    for name in (
+        "arrow cross cross_fill diagonal_half_square half_square left_half_triangle "
+        "quarter_circle quarter_square right_half_triangle semi_circle third_circle"
+    ).split()
+}
+# Those it draws under no name.
+_UNKNOWN_MARKS = set(
+    (
+        "asterisk_fill decagon half_arc heart octagon parallelogram_left "
+        "parallelogram_right quarter_arc rounded_square shield square_with_corners "
+        "star_diamond third_arc trapezoid"
+    ).split()
+)
+# A hatched brush, which QGIS writes as a mark without a size.
+_BRUSHES = {
+    "horline": "shape://horline",
+    "line": "shape://vertline",
+    "slash": "shape://slash",
+    "backslash": "shape://backslash",
+    "cross": "shape://plus",
+    "x": "shape://times",
+}
+_MARKS_IN_QGIS = {
+    **{mark: name for name, mark in _MARKS.items()},
+    "shape://plus": "cross",
+    "shape://times": "x",
+}
+# The mark a fill repeats, as QGIS writes it: name, size and rotation.
+_QGIS_HATCH = re.compile(
+    r"(<se:GraphicFill>\s*<se:Graphic>\s*<se:Mark>\s*<se:WellKnownName>)"
+    r"(horline|line|slash|backslash|cross|x)"
+    r"(</se:WellKnownName>.*?</se:Mark>)"
+    r"(?:\s*<se:Size>([\d.]+)</se:Size>)?"
+    r"(?:\s*<se:Rotation>\s*<ogc:Literal>(-?[\d.]+)</ogc:Literal>\s*</se:Rotation>)?",
+    re.DOTALL,
+)
+# The same as GeoServer draws it, in SLD 1.0 or 1.1, and not turned.
+_GEOSERVER_HATCH = re.compile(
+    r"(<((?:\w+:)?)GraphicFill>\s*<\2Graphic>\s*<\2Mark>\s*<\2WellKnownName>)\s*"
+    r"(?:shape://(horline|vertline|slash|backslash)"
+    r"|wkt://LINESTRING\([^,()]*,\s*(-?[\d.]+)\s+(-?[\d.]+)\s*\))"
+    r"\s*(</\2WellKnownName>.*?</\2Mark>)\s*"
+    r"<\2Size>\s*([\d.]+)\s*</\2Size>(?!\s*<\2Rotation)",
+    re.DOTALL,
+)
+_LABELS = re.compile(
+    r"(<(?:\w+:)?TextSymbolizer\b.*?</(?:\w+:)?TextSymbolizer>)", re.DOTALL
+)
+# A colour and an icon, each with its opacity when it has one.
+_COLOUR = re.compile(
+    r'(<se:SvgParameter name="(fill|stroke)">[^<]*</se:SvgParameter>)'
+    r'(?:\s*<se:SvgParameter name="\2-opacity">([\d.]+)</se:SvgParameter>)?'
+)
+_ICON = re.compile(
+    r"(<se:ExternalGraphic>.*?)(?:<se:Opacity>([\d.]+)</se:Opacity>)?"
+    r"(?=<se:Size>|</se:Graphic>)",
+    re.DOTALL,
+)
+_SEE_THROUGH = re.compile(
+    r"opacity[\"']?>\s*(?:<(?:\w+:)?Literal>\s*)?0?\.\d", re.IGNORECASE
 )
 
 
@@ -290,6 +359,28 @@ def icons_for_qgis(sld, base_url, workspace_name=None):
     return _HREF.sub(fetchable, sld or "")
 
 
+def nothing_to_send(layer):
+    """Why this layer has no data and no style of its own, or "".
+
+    QGIS wrote a WMS, WMTS or XYZ layer as an empty RasterSymbolizer, and
+    GeoServer then drew nothing (2.28.5). It crashed on a raster whose source
+    is missing, which has no renderer (3.44).
+    """
+    from qgis.core import QgsRasterLayer
+    from qgis.PyQt.QtCore import QCoreApplication
+
+    if not isinstance(layer, QgsRasterLayer):
+        return ""
+    renderer = layer.renderer()
+    if renderer is not None and renderer.type() != "singlebandcolordata":
+        return ""
+    return QCoreApplication.translate(
+        "Sld",
+        "'{}' is an image from a web service, or its source is missing. It has no "
+        "data or style to send.",
+    ).format(layer.name())
+
+
 def styleable_project_layers(rasters=True):
     """The project's layers that can carry an SLD: its vector and raster ones.
 
@@ -306,7 +397,7 @@ def styleable_project_layers(rasters=True):
     return [
         layer
         for layer in QgsProject.instance().mapLayers().values()
-        if layer.type() in kinds
+        if layer.type() in kinds and not nothing_to_send(layer)
     ]
 
 
@@ -328,17 +419,173 @@ def _answer(result):
     return ok, message
 
 
+def _geoserver_hatch(match):
+    """A hatched fill under the names GeoServer knows, for _QGIS_HATCH.
+
+    GeoServer knows no "horline", and turns a mark inside its tile, so the
+    lines no longer meet (2.28.5). A slanted line goes from corner to corner
+    of its tile, which is as high as the lines are apart. It is one unit high
+    itself: a larger one is painted three times over itself.
+    """
+    head, name, rest, size, rotation = match.groups()
+    if size is None:  # a brush: a tile of 8 pixels, in a symbol in metres too
+        width = '<se:SvgParameter name="stroke-width">1px</se:SvgParameter>'
+        rest = rest.replace("</se:Stroke>", f"{width}</se:Stroke>")
+        return f"{head}{_BRUSHES[name]}{rest}<se:Size>8px</se:Size>"
+    if name != "horline":
+        return match.group(0)  # a pattern of markers
+    size, angle = float(size), float(rotation or 0) % 180
+    if min(angle, 180 - angle) < 1:
+        mark = "shape://horline"
+    elif abs(angle - 90) < 1:
+        mark = "shape://vertline"
+    else:
+        x = 0.5 / math.tan(math.radians(angle))
+        mark = f"wkt://LINESTRING({-x:.4f} -0.5, {x:.4f} 0.5)"
+        size /= abs(math.cos(math.radians(angle)))
+    return f"{head}{mark}{rest}<se:Size>{size:.2f}</se:Size>"
+
+
+def _qgis_hatch(match):
+    """The way back: QGIS reads lines from a "horline" that is turned only, so
+    horizontal ones are turned by 180 degrees."""
+    head, prefix, shape, x, y, rest, size = match.groups()
+    angles = {"horline": 180, "vertline": 90, "slash": 45, "backslash": 135}
+    angle, size = angles.get(shape), float(size)
+    if angle is None:
+        angle = round(math.degrees(math.atan2(float(y), float(x))) % 180, 1)
+    if angle not in (90, 180):
+        size *= abs(math.cos(math.radians(angle)))
+    return (
+        f"{head}horline{rest}<{prefix}Size>{size:.2f}</{prefix}Size>"
+        f'<{prefix}Rotation><ogc:Literal xmlns:ogc="http://www.opengis.net/ogc">'
+        f"{angle:g}</ogc:Literal></{prefix}Rotation>"
+    )
+
+
+def _renamed(sld, names):
+    """The SLD with its marks renamed as `names` says."""
+    return _MARK_NAME.sub(lambda match: names.get(match.group(1), match.group(0)), sld)
+
+
+def _faded(sld, opacity):
+    """The SLD with the layer's opacity in each colour and icon, which QGIS
+    leaves out. Not in the labels: QGIS draws them without it."""
+
+    def colour(match):
+        value = float(match[3] or 1) * opacity
+        name = f"{match[2]}-opacity"
+        return f'{match[1]}<se:SvgParameter name="{name}">{value:.3g}</se:SvgParameter>'
+
+    def icon(match):
+        value = float(match[2] or 1) * opacity
+        return f"{match[1]}<se:Opacity>{value:.3g}</se:Opacity>"
+
+    parts = _LABELS.split(sld)
+    parts[::2] = [_ICON.sub(icon, _COLOUR.sub(colour, part)) for part in parts[::2]]
+    return "".join(parts)
+
+
+def _unfaded(sld):
+    """The way back: the SLD, and the opacity for the layer. It is the highest one
+    in the style, taken out of each colour: QGIS reads none for an icon."""
+    text = _LABELS.sub("", sld)
+    found = _COLOUR.findall(text) + _ICON.findall(text)
+    opacity = max((float(own or 1) for *_rest, own in found), default=1)
+    return (_faded(sld, 1 / opacity) if 0 < opacity < 1 else sld), opacity
+
+
+def _symbol_layers(symbol):
+    """(symbol, symbol layer) of every layer a symbol draws, those of the
+    symbols inside a pattern or a marker line included."""
+    for layer in symbol.symbolLayers() if symbol else ():
+        yield symbol, layer
+        yield from _symbol_layers(layer.subSymbol())
+
+
+def lost_in_sld(layer):
+    """What GeoServer draws otherwise than QGIS, as one warning, or "".
+
+    Measured on QGIS 3.40 to 4.2: a size in map units goes out as pixels, or
+    as metres when the whole symbol is in map units. A data-defined value goes
+    out as the fixed one, but for a marker's rotation. A symbol's opacity goes
+    out for a simple fill only. GUI thread only.
+    """
+    from qgis.core import (
+        Qgis,
+        QgsProject,
+        QgsRenderContext,
+        QgsSymbolLayer,
+        QgsUnitTypes,
+        QgsVectorLayer,
+    )
+    from qgis.PyQt.QtCore import QCoreApplication
+
+    translate = QCoreApplication.translate
+    if not isinstance(layer, QgsVectorLayer):
+        return ""
+    map_units = [Qgis.RenderUnit.MapUnits, Qgis.RenderUnit.MetersInMapUnits]
+    metric = QgsProject.instance().crs().mapUnits() == Qgis.DistanceUnit.Meters
+    written = map_units if metric else map_units[1:]
+    encoded = [QgsUnitTypes.encodeUnit(unit) for unit in map_units]
+    sizes = values = opacity = dense = False
+    for symbol in layer.renderer().symbols(QgsRenderContext()):
+        values |= symbol.dataDefinedProperties().hasActiveProperties()
+        for owner, part in _symbol_layers(symbol):
+            kind, properties = part.layerType(), part.dataDefinedProperties()
+            active = {k for k in properties.propertyKeys() if properties.isActive(k)}
+            if kind in ("SimpleMarker", "EllipseMarker"):
+                active.discard(QgsSymbolLayer.Property.Angle)
+            values |= bool(active)
+            saved = part.properties()
+            # usesMapUnits() counts the blank segments of every marker line (4.2).
+            units = [saved[k] for k in saved if k.endswith("unit") and "blank" not in k]
+            if symbol.outputUnit() not in written:
+                sizes |= any(unit in encoded for unit in units)
+            opacity |= owner.opacity() < 1 and kind != "SimpleFill"
+            opacity |= layer.opacity() < 1 and kind == "SVGFill"
+            dense |= saved.get("style", "").startswith("dense")
+    if layer.labelsEnabled():
+        labeling = layer.labeling()
+        for provider in labeling.subProviders():
+            settings = labeling.settings(provider)
+            values |= settings.dataDefinedProperties().hasActiveProperties()
+            sizes |= settings.format().sizeUnit() in map_units
+    lost = [
+        name
+        for name, found in (
+            (translate("Sld", "sizes in map units"), sizes),
+            (translate("Sld", "data-defined values"), values),
+            (translate("Sld", "symbol opacity"), opacity),
+            (translate("Sld", "dense fill patterns"), dense),
+        )
+        if found
+    ]
+    if not lost:
+        return ""
+    return translate(
+        "Sld", "GeoServer draws '{}' without a part of its QGIS style: {}."
+    ).format(layer.name(), ", ".join(lost))
+
+
 def layer_to_sld(layer):
-    """One QGIS layer's symbology as an SLD string. GUI thread only.
+    """One QGIS layer's symbology as an SLD string GeoServer draws. GUI thread
+    only.
 
     Raises RuntimeError with QGIS's own reason when it cannot write it all:
     3.44 refuses the export ("Cannot export label expression … to SLD"),
     3.40 writes what it cannot as a "… not implemented yet" comment and
     reports a success, which drew nothing, or "Placeholder" for each label.
     4.2 writes a label expression as SLD functions under QGIS's own names.
+    A marker shape GeoServer does not know is refused too: each GetMap of the
+    layer failed with it (2.28.5 and 3.0.2). For what is left out, see
+    lost_in_sld.
     """
     from qgis.PyQt.QtCore import QCoreApplication
 
+    reason = nothing_to_send(layer)
+    if reason:
+        raise RuntimeError(reason)
     path = Path(tempfile.mkdtemp(prefix="gsm_sld_")) / "style.sld"
     try:
         ok, message = _answer(layer.saveSldStyle(str(path)))
@@ -357,7 +604,8 @@ def layer_to_sld(layer):
                 "Sld", "QGIS could not write all of it as SLD: {}."
             ).format("; ".join(dict.fromkeys(skipped)))
         )
-    if not ok or not sld.strip():
+    # A table, or a vector layer whose source is missing, has no UserStyle.
+    if not ok or "UserStyle" not in sld:
         raise RuntimeError(
             QCoreApplication.translate(
                 "Sld",
@@ -365,6 +613,17 @@ def layer_to_sld(layer):
                 "equivalent.",
             ).format(layer.name())
         )
+    unknown = sorted(_UNKNOWN_MARKS.intersection(_MARK_NAME.findall(sld)))
+    if unknown:
+        raise RuntimeError(
+            QCoreApplication.translate(
+                "Sld",
+                "GeoServer cannot draw these marker shapes: {}. Choose others in QGIS.",
+            ).format(", ".join(unknown))
+        )
+    sld = _renamed(_QGIS_HATCH.sub(_geoserver_hatch, sld), _MARKS)
+    if layer.opacity() < 1:
+        sld = _faded(sld, layer.opacity())
     # GeoServer reads the href as a URI and refuses "ttf://DejaVu Sans" (a
     # 500); QGIS reads the encoded name back as it was.
     return _FONT_HREF.sub(
@@ -380,17 +639,24 @@ def apply_sld_to_layer(layer, sld):
     worth showing. A vector layer only: QGIS reads no SLD into a raster.
     QGIS reads a Size given as an ogc:Literal as 0 and draws nothing (the
     demo style burg, measured on 3.44), so such a Size goes as its number.
+    It reads GeoServer's names of hatches and marks as circles, so they go
+    under QGIS's own, and no number that ends in "px".
     """
+    sld = _PIXELS.sub("", _LITERAL_SIZE.sub(r"<\1>\3</\1>", sld))
+    sld = _renamed(_GEOSERVER_HATCH.sub(_qgis_hatch, sld), _MARKS_IN_QGIS)
+    sld, opacity = _unfaded(sld)
     path = Path(tempfile.mkdtemp(prefix="gsm_sld_")) / "style.sld"
     try:
         # QGIS reads the file in the encoding its declaration names.
-        path.write_bytes(utf8_sld(_LITERAL_SIZE.sub(r"<\1>\3</\1>", sld)))
+        path.write_bytes(utf8_sld(sld))
         ok, message = _answer(layer.loadSldStyle(str(path)))
     finally:
         if path.exists():
             path.unlink()
         path.parent.rmdir()
     if ok:
+        if opacity < 1 or _SEE_THROUGH.search(_LABELS.sub("", sld)):
+            layer.setOpacity(opacity)  # the style's: with both it fades twice
         layer.triggerRepaint()
     # QGIS names the temporary file, which is gone by now.
     return ok, message.replace(str(path), path.name)

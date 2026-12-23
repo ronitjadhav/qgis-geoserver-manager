@@ -29,6 +29,7 @@ from geoserver_manager.toolbelt.sld import (
     icon_package,
     icons_for_qgis,
     layer_to_sld,
+    lost_in_sld,
     relative_hrefs,
     sld_content_type,
     sld_outline,
@@ -866,14 +867,19 @@ class StyleTabMixin:
         failure = translate("StyleTabMixin", "Failed to upload style '{}'").format(
             values["name"]
         )
+        lost = ""
         if values.get("source") == _SOURCE_QGIS:
             # The export reads a live QGIS layer, so it stays on the GUI thread
             # (invariant 9); the upload is then a pasted SLD, off it.
-            sld = self._fetch(
-                lambda: layer_to_sld(values["qgis_layer"]), failure, in_worker=False
+            layer = values["qgis_layer"]
+            export = self._fetch(
+                lambda: (layer_to_sld(layer), lost_in_sld(layer)),
+                failure,
+                in_worker=False,
             )
-            if sld is None:
+            if export is None:
                 return
+            sld, lost = export
             values = dict(values, source=_SOURCE_PASTE, format="sld", sld=sld)
         uploaded = self._run_action(
             lambda: self._wait_for_save(lambda: self._create_style_from_values(values)),
@@ -885,6 +891,8 @@ class StyleTabMixin:
                     values["name"]
                 )
             )
+            if lost:
+                self.show_warning_message(lost)
             self._load_styles()
         elif uploaded is False:
             # Refused after the form closed: back in the form, as typed (a

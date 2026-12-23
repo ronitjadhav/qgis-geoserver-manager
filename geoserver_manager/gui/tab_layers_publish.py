@@ -28,6 +28,7 @@ from geoserver_manager.toolbelt.qgis_export import (
 from geoserver_manager.toolbelt.rest import Abandoned
 from geoserver_manager.toolbelt.sld import (
     layer_to_sld,
+    lost_in_sld,
 )
 
 # Where the new layer's data comes from, in the publish form.
@@ -721,6 +722,7 @@ class LayerPublishMixin:
 
         # Before the export: a failure here used to leave the GeoPackage behind.
         sld = layer_to_sld(layer) if values.get("with_style") else None
+        lost = lost_in_sld(layer) if sld else ""
         # A CRS without an EPSG code would be published as UNKNOWN: the export
         # reprojects it to one GeoServer can declare (reprojection_target).
         folder = Path(tempfile.mkdtemp(prefix="gsm_publish_"))
@@ -801,6 +803,8 @@ class LayerPublishMixin:
                             name
                         )
                     )
+                    if lost:
+                        self.show_warning_message(lost)
             # The user may have moved to another tab while it uploaded.
             self._reload_current_tab()
 

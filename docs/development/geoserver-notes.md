@@ -397,6 +397,36 @@ carries a `TODO(#1)` comment at the call site.
   of the layer's style uploaded it beside the style. QGIS also reads a `<Size>`
   given as `<ogc:Literal>` as 0, which draws nothing (the demo style `burg`). So
   `apply_sld_to_layer` hands such a Size over as its number.
+- **Which marks and hatches of QGIS GeoServer draws** (measured on 2.28.5 and 3.0.2).
+  QGIS 3.40, 3.44 and 4.2.3 write them alike. GeoServer draws 12 of the 37 marker
+  shapes right under the name QGIS writes. Its `arrow` and `cross` are other shapes.
+  These 2 and 9 more are right as `qgis://` and the name without underscores, such as
+  `qgis://semicircle` (`sld._MARKS`). It draws the other 14 under no name
+  (`sld._UNKNOWN_MARKS`). With one in a point symbol, every GetMap of the layer is an
+  exception; in a fill it draws nothing. So `layer_to_sld` refuses them. A hatch leaves
+  QGIS as the mark `horline` with a Size and a Rotation. A brush leaves it as
+  `horline`, `line`, `slash`, `backslash`, `cross` or `x`, without a Size. GeoServer
+  drew nothing for a hatch and for the first four brushes, and fat crosses for the
+  other two. It turns a mark inside its tile, so the lines of a turned
+  `shape://horline` do not meet. So a slanted line goes as `wkt://LINESTRING(…)`, from
+  corner to corner of its tile. That line is 1 unit high. Written in pixels, it was
+  painted three times over itself, and an opacity of 0.4 came out as 0.78. A brush gets
+  the size `8px`, because QGIS writes a symbol in map units with `uom` metre, where 8
+  is 8 metres. `brush://dense4` draws nothing. The other way, QGIS reads lines only
+  from a turned `horline` (by 180 degrees works, by 0 does not). Any name it does not
+  know becomes circles. So `apply_sld_to_layer` turns the names back.
+- **Opacity and sizes in a QGIS export** (same versions). QGIS writes the opacity of a
+  raster layer, but not of a vector layer, and the opacity of a symbol for a simple
+  fill only. GeoServer applies `<se:Opacity>` to the icon of a point, but not to a mark
+  or to an icon in a fill. So `layer_to_sld` multiplies the opacity of the layer into
+  each `fill-opacity` and `stroke-opacity`. It leaves out the labels, which QGIS draws
+  without it. The vendor option `composite` is no way out: on the first style of a map
+  it was applied twice (0.16 for 0.4). Sizes go out as pixels. Only when a whole symbol
+  is in map units does QGIS write `uom` metre, and GeoServer draws that right. Of the
+  data-defined values, QGIS writes the rotation of a marker only. `lost_in_sld` names
+  what is lost, for one warning after the upload. The other way, QGIS reads no
+  `<se:Opacity>` of an icon. So `apply_sld_to_layer` takes the highest opacity of the
+  style out of its colours and gives it to the layer.
 - **Per-workspace services and the namespace URI** (row 61, measured on 2.28.5):
   `/rest/services/{wfs|wcs|wmts}/workspaces/{ws}/settings.json` answers 404 without
   own settings. A `PUT` creates them or merges into them. `DELETE` falls back to the
