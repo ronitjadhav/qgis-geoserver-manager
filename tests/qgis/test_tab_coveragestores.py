@@ -40,6 +40,7 @@ from geoserver_manager.toolbelt.qgis_export import (
     local_geotiff_path,
 )
 from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.test_qgis_export import events_during, on_the_box, press_cancel
 
 start_app()
 
@@ -797,6 +798,16 @@ def write_raster(path, driver="GTiff", epsg=4326):
     return path
 
 
+def write_placed_raster(path, epsg=None):
+    """A GeoTIFF that QGIS places by the .aux.xml beside it, at 8 degrees east."""
+    write_raster(path, epsg=epsg)
+    Path(f"{path}.aux.xml").write_text(
+        "<PAMDataset><SRS>EPSG:4326</SRS>"
+        "<GeoTransform>8, 0.01, 0, 46.1, 0, -0.01</GeoTransform></PAMDataset>"
+    )
+    return path
+
+
 def gdal_info(path):
     from osgeo import gdal
 
@@ -850,11 +861,40 @@ class TestExportToGeotiff(RasterFixture):
             export_to_geotiff(layer, self.folder / "no" / "such" / "dir.tif")
         self.assertIn("dem", str(caught.exception))
 
+    def test_qgis_goes_on_while_it_is_written(self):
+        """A big raster froze QGIS until the file was written."""
+        layer = self.add_layer("dem")
+        turns = events_during(lambda: export_to_geotiff(layer, self.folder / "o.tif"))
+        self.assertGreater(turns, 0)
+
 
 class TestLocalGeotiffPath(RasterFixture):
     def test_a_plain_local_geotiff_is_the_file_itself(self):
         layer = self.add_layer("dem")
         self.assertEqual(local_geotiff_path(layer), self.folder / "dem.tif")
+
+    def test_statistics_beside_the_file_change_nothing(self):
+        # QGIS and GDAL write them into the same .aux.xml.
+        from osgeo import gdal
+
+        layer = self.add_layer("dem")
+        dataset = gdal.Open(layer.source())
+        dataset.GetRasterBand(1).ComputeStatistics(False)
+        dataset = None
+        self.assertTrue((self.folder / "dem.tif.aux.xml").exists())
+        self.assertEqual(local_geotiff_path(layer), self.folder / "dem.tif")
+
+    def test_a_geotiff_placed_by_a_file_beside_it_is_exported_instead(self):
+        """GeoServer gets the .tif alone. Without a position of its own it was a
+        500; with another one, the layer was published there."""
+        for epsg in (None, 4326):
+            with self.subTest(own=epsg):
+                path = write_placed_raster(self.folder / f"{epsg}.tif", epsg)
+                layer = QgsRasterLayer(str(path), "placed", "gdal")
+                self.assertIsNone(local_geotiff_path(layer))
+                info = gdal_info(export_to_geotiff(layer, self.folder / "out.tif"))
+                self.assertIn("4326", info["coordinateSystem"]["wkt"])
+                self.assertEqual(info["geoTransform"][:2], [8.0, 0.01])
 
     def test_other_formats_overrides_and_remote_files_are_exported_instead(self):
         self.assertIsNone(
@@ -963,6 +1003,17 @@ class TestPublishQgisRaster(RasterFixture):
         ((_verb, _path, kwargs),) = self.puts()
         self.assertIn(kwargs["data"][:4], (b"II*\x00", b"MM\x00*"))  # TIFF magic
         self.assertNotEqual(kwargs["data"], (self.folder / "dem.img").read_bytes())
+        self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
+
+    def test_a_cancel_during_the_export_sends_nothing_and_leaves_no_file(self):
+        import glob
+        import tempfile
+
+        self.add_layer("dem", "dem.img", driver="HFA")
+        on_the_box(self, press_cancel)
+        self.assertIsNone(self.publish())
+        self.assertEqual(self.puts(), [])
+        self.assertEqual(self.errors, [])
         self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
 
     def test_an_existing_store_is_refused_unless_replace_is_ticked(self):

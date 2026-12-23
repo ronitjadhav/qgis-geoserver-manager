@@ -203,6 +203,12 @@ class TestLifecycle(unittest.TestCase):
         settle(lambda: self.dlg._task is None)
         self.assertEqual(landed, ["rows"])
 
+    def test_an_action_ends_cleanly_when_its_dialog_is_gone(self):
+        # The plugin unloaded while a layer was exported: taking the wait
+        # cursor off the deleted dialog was a Python error.
+        dlg = GeoServerMainDialog()
+        self.assertTrue(dlg._run_action(lambda: sip.delete(dlg), "Failed"))
+
     def test_an_abandoned_save_holds_off_a_refresh_until_it_ends(self):
         # Its remaining requests read self.gs: a profile switch meanwhile
         # sent the rest of the save to the other server.

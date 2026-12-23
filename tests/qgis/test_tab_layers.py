@@ -2469,6 +2469,22 @@ class TestPublishQgisLayer(unittest.TestCase):
         self.dlg._publish_qgis_layer(self.values())
         self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
 
+    def test_a_cancel_during_the_export_sends_nothing_and_leaves_no_file(self):
+        import glob
+        import tempfile
+
+        from tests.qgis.test_qgis_export import on_the_box, press_cancel
+
+        self.add_layer()
+        on_the_box(self, press_cancel)
+        self.assertIsNone(
+            self.dlg._run_action(
+                lambda: self.dlg._publish_qgis_layer(self.values()), "Failed"
+            )
+        )
+        self.assertEqual(self.sent("PUT"), [])
+        self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
+
     def test_a_raster_picked_here_goes_down_the_coverage_store_path(self):
         """The picker lists rasters too; they used to hit the GeoPackage writer."""
         import tempfile

@@ -999,10 +999,10 @@ class CoverageStoreTabMixin:
         is all *Replace* needs. The data is copied: later edits in QGIS do not
         reach it, and deleting the store leaves the file in the data directory.
 
-        The layer, its CRS, the name check and the export happen here on the
-        GUI thread (a live QGIS layer, invariant 9), and raise into the
-        caller's _run_action: a Cancel during the checks is an Abandoned, which
-        stops a batch. The PUTs then stream in a task through _upload_file,
+        The layer, its CRS and the name check happen here on the GUI thread (a
+        live QGIS layer, invariant 9). The export is waited for here. All raise
+        into the caller's _run_action, a Cancel as an Abandoned, which stops a
+        batch. The PUTs then stream in a task through _upload_file,
         with progress and Cancel. `layer` is given when the Layers tab's
         *Publish a Layer* routes a raster here; else it is the one the
         coverage-store form picked.
@@ -1200,14 +1200,13 @@ class CoverageStoreTabMixin:
         source = local_geotiff_path(layer)
         if source is not None:
             return source, None
-        # The export runs here and holds the dialog for a big raster;
-        # QgsRasterFileWriterTask is the upgrade path if that ever hurts.
         folder = Path(tempfile.mkdtemp(prefix="gsm_publish_"))
         try:
-            return export_to_geotiff(layer, folder / f"{name}.tif"), folder
+            source = export_to_geotiff(layer, folder / f"{name}.tif", parent=self)
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
+        return source, folder
 
     def _delete_coverage_store(self, row_data):
         """Delete a single coverage store after confirmation."""

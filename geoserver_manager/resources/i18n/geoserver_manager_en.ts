@@ -4507,6 +4507,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../toolbelt/qgis_export.py" line="113" />
+        <source>Exporting…</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../toolbelt/qgis_export.py" line="118" />
         <source>QGIS could not write '{}' as a GeoPackage: {}</source>
         <translation type="unfinished" />

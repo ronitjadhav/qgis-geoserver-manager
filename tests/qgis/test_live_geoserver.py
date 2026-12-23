@@ -18,12 +18,21 @@ from the server. Server-wide settings it changes are restored.
 """
 
 import os
+import tempfile
 import time
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import requests
-from qgis.core import QgsProject
+from qgis.core import (
+    QgsFeature,
+    QgsGeometry,
+    QgsPointXY,
+    QgsProject,
+    QgsRasterLayer,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QSpinBox
 from qgis.testing import start_app, unittest
 
@@ -41,6 +50,7 @@ from geoserver_manager.gui import (
 )
 from geoserver_manager.toolbelt.dependencies import ensure_dependencies
 from tests.qgis.sync_dialog import FakePrefs, SyncDialog
+from tests.qgis.test_tab_coveragestores import write_placed_raster
 
 start_app()
 
@@ -669,6 +679,35 @@ class TestLiveGeoServer(unittest.TestCase):
         # Still no validator: a date passes, as before the edit.
         self.dated_features_are_served()
 
+    def publish_from_qgis(self, layer):
+        """Publish a layer of the project under its own name."""
+        QgsProject.instance().addMapLayer(layer)
+        self.added_to_qgis.append(layer)
+
+        def pick(form):
+            fill(form, {"source": "A layer from this QGIS project"})
+            form.get_widget("qgis_layer").setLayer(layer)
+            return {"workspace": WS, "name": layer.name(), "with_style": False}
+
+        with answering(pick):
+            self.dlg._publish_layer()
+        self.assertEqual(len(self.said()), 1)
+
+    def test_39a_publish_a_merged_layer(self):
+        # Its "fid" repeats, and GeoPackage has a key of that name.
+        layer = QgsVectorLayer(
+            "Point?crs=EPSG:4326&field=fid:integer", "merged", "memory"
+        )
+        for fid in (1, 1, 2):
+            feature = QgsFeature(layer.fields())
+            feature.setAttributes([fid])
+            feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(7.0, 46.0)))
+            layer.dataProvider().addFeature(feature)
+        self.publish_from_qgis(layer)
+        path = f"workspaces/{WS}/datastores/merged/featuretypes/merged.json"
+        attributes = self.get(path)["featureType"]["attributes"]["attribute"]
+        self.assertEqual([each["name"] for each in attributes], ["geom", "fid"])
+
     def test_39b_a_sql_geoserver_cannot_run_is_put_back(self):
         # The refusal brings the form back with the typed query; the user
         # gives up (the second answer).
@@ -877,6 +916,14 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(len(self.said()), 1)
         layer = self.get(f"layers/{WS}:dem_layer.json")["layer"]
         self.assertEqual(layer["type"], "RASTER")
+
+    def test_61b_publish_a_raster_placed_by_the_file_beside_it(self):
+        # GeoServer gets the .tif alone: without a position it answered 500.
+        with tempfile.TemporaryDirectory(prefix="gsm_test_") as folder:
+            path = write_placed_raster(Path(folder) / "placed.tif")
+            self.publish_from_qgis(QgsRasterLayer(str(path), "placed", "gdal"))
+        path = f"workspaces/{WS}/coveragestores/placed/coverages/placed.json"
+        self.assertEqual(self.get(path)["coverage"]["srs"], "EPSG:4326")
 
     def test_62_read_the_coverage(self):
         with answering(None) as forms:

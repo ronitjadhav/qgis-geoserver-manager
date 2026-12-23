@@ -2191,7 +2191,8 @@ class GeoServerMainDialog(
             self._report_failure(failure_message, e)
             return False
         finally:
-            self.unsetCursor()
+            if not sip.isdeleted(self):  # unloaded while the action waited
+                self.unsetCursor()
 
     def _fetch(self, action, failure_message, in_worker=True, stop=None):
         """_run_action for reads: return the value, or None after reporting.

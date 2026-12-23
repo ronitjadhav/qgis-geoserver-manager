@@ -678,9 +678,10 @@ class LayerPublishMixin:
         request. The data is copied: later edits in QGIS do not reach it, and
         deleting the store leaves the uploaded file in the data directory.
 
-        The layer, its CRS, the name check, the export and the SLD happen here
-        on the GUI thread (a live QGIS layer, invariant 9), and raise into the
-        caller's _run_action; the PUT then streams in a task through
+        The layer, its CRS, the name check and the SLD happen here on the GUI
+        thread (a live QGIS layer, invariant 9). The export is waited for here.
+        All raise into the caller's _run_action, a Cancel as an Abandoned,
+        which stops a batch. The PUT then streams in a task through
         _upload_file, with progress and Cancel, and the metadata and the style
         follow on the GUI thread once it lands. A raster goes down the Coverage
         Stores tab's path (_publish_qgis_raster), the same Replace semantics.
@@ -716,7 +717,7 @@ class LayerPublishMixin:
                 on_done=on_done,
             )
         require_crs(layer)
-        # The checks are reads: off the GUI thread (the export below is not).
+        # The checks are reads: off the GUI thread.
         self._wait_for(lambda: self._refuse_vector_clash(ws_name, name, values))
 
         # Before the export: a failure here used to leave the GeoPackage behind.
@@ -727,7 +728,11 @@ class LayerPublishMixin:
         package = folder / f"{name}.gpkg"
         try:
             export_to_geopackage(
-                layer, package, name, target_crs=reprojection_target(layer)
+                layer,
+                package,
+                name,
+                target_crs=reprojection_target(layer),
+                parent=self,
             )
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
