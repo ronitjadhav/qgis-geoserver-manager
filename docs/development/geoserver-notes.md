@@ -240,6 +240,16 @@ carries a `TODO(#1)` comment at the call site.
   embedded preview's WMS layer likewise reads its extent from the capabilities, in the
   URI's EPSG:4326. So no resource GET is needed for its bounds, nor a group GET for a
   layer group's. Spearfish, stored in EPSG:26713, comes back as its lon/lat box.
+- **Add to QGIS as WMS**: the images come in the project's CRS (`_project_crs()`). In
+  EPSG:4326, as before, QGIS warped each one: in an EPSG:3857 project the labels were
+  squeezed and thin lines broke. A code the capabilities do not list works too: GeoServer
+  drew EPSG:2154 for a workspace limited to 4326 and 3857 (2.28.5). The two previews
+  keep EPSG:4326, because they read the extent in it.
+- **QGIS keeps a service's capabilities.** WMS and WMTS ones stay on disk for a day.
+  WFS ones stay in memory for a minute. 3.40, 3.44, 4.0 and 4.2 all do this. A layer
+  published after the first *Add to QGIS* of its workspace was then "not found".
+  `_fresh_capabilities()` drops the three documents of the service. It also turns off
+  the WFS memory while a layer is built.
 - **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913`) and *no*
   `crs=`. With `crs=EPSG:4326` beside it, QGIS accepted the layer, reported it as 4326
   and reprojected every tile on the fly (measured against the sandbox). Without it,

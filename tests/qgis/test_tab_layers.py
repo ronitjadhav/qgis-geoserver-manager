@@ -13,10 +13,13 @@ Usage from the repo root folder:
 
 # standard library
 import shutil
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from qgis.core import QgsCoordinateReferenceSystem, QgsProject, QgsSettings
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -809,6 +812,33 @@ class TestAddToQgis(unittest.TestCase):
             dlg._server_layer("WFS", "topp:roads", "roads")
         self.assertEqual(len(built), 1)
         self.assertIn("typename='topp:roads'", built[0][0])
+
+    def test_a_wms_layer_asks_for_images_in_the_projects_crs(self):
+        """They always came in EPSG:4326, and QGIS warped them: labels were
+        squeezed and thin lines broke in every other project."""
+
+        class Accepting(ResourceFormDialog):
+            def exec(self):
+                self.set_values({"protocol": "WMS"})
+                return QDialog.DialogCode.Accepted
+
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(self.BASE, credentials=("", ""))
+        built = []
+        with (
+            patch.object(tab_layers, "ResourceFormDialog", Accepting),
+            patch.object(tab_layers, "QgsRasterLayer", lambda *a: built.append(a)),
+        ):
+            for crs in ("EPSG:2154", "", "ESRI:54030"):
+                project.setCrs(QgsCoordinateReferenceSystem(crs))
+                dlg._add_layer_to_qgis(["dem", "topp", "RASTER", "dem", ""])
+            dlg._server_layer("WMS", "topp:dem", "dem")  # the preview's
+        self.assertEqual(
+            [uri.partition("&")[0] for uri, _title, _provider in built],
+            ["crs=EPSG:2154"] + ["crs=EPSG:4326"] * 3,
+        )
 
     def test_an_invalid_layer_gives_the_providers_reason_as_text(self):
         """The layer's own error is HTML: its <p> blocks pushed the reason
@@ -3095,6 +3125,48 @@ class TestDimensions(unittest.TestCase):
         (_get, (method, body)) = sent
         keys = [e["@key"] for e in body["featureType"]["metadata"]["entry"]]
         self.assertEqual(keys, ["cachingEnabled", "time", "elevation"])
+
+
+class TestFreshCapabilities(unittest.TestCase):
+    def test_every_add_reads_the_capabilities_again(self):
+        """QGIS kept them, WMTS for a day and WFS for a minute: a layer that
+        was published after the first add could not be added."""
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                asked.append(self.path)
+                body = b'<WMS_Capabilities version="1.3.0"/>'
+                self.send_response(200)
+                self.send_header("Content-Type", "text/xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(
+            f"http://127.0.0.1:{server.server_port}/geoserver/", credentials=("", "")
+        )
+        dlg._refuse_foreign_wfs = lambda workspace, url: None
+        settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+        self.addCleanup(settings.remove, key)
+        for kept in (None, 30):
+            if kept is not None:
+                settings.setValue(key, kept)
+            for protocol in tab_layers.PROTOCOLS:
+                for name in ("w s:one", "w s:two"):
+                    with self.subTest(protocol=protocol, name=name, kept=kept):
+                        asked.clear()
+                        dlg._server_layer(protocol, name, name)
+                        self.assertEqual(len(asked), 1, asked)
+                        self.assertEqual(settings.value(key), kept)
 
 
 class TestQualifiedWmts(unittest.TestCase):

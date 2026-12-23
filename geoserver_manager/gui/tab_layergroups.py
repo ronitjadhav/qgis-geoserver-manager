@@ -1017,9 +1017,10 @@ class LayerGroupTabMixin:
         """
         name, workspace_name = row_data[0], scope(row_data[1])
         qualified = f"{workspace_name}:{name}" if workspace_name else name
+        crs = self._project_crs()
 
         def build():
-            return self._valid_layer(self._server_layer("WMS", qualified, name))
+            return self._valid_layer(self._server_layer("WMS", qualified, name, crs))
 
         layer = self._fetch(
             build,

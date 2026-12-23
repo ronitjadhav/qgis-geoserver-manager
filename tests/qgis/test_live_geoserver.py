@@ -555,20 +555,24 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_37_add_the_layer_to_qgis(self):
         for protocol in ("WFS", "WMS", "WMTS"):
             with self.subTest(protocol=protocol):
-                before = set(QgsProject.instance().mapLayers())
-                with answering({"protocol": protocol}):
-                    self.dlg._add_layer_to_qgis(self.row("Layers", "archsites"))
-                self.said()
-                added = [
-                    layer
-                    for layer_id, layer in QgsProject.instance().mapLayers().items()
-                    if layer_id not in before
-                ]
-                self.added_to_qgis.extend(added)
-                self.assertEqual(len(added), 1)
-                self.assertTrue(added[0].isValid())
+                layer = self.add_to_qgis("archsites", protocol)
                 if protocol == "WFS":
-                    self.assertGreater(added[0].featureCount(), 0)
+                    self.assertGreater(layer.featureCount(), 0)
+
+    def add_to_qgis(self, name, protocol):
+        before = set(QgsProject.instance().mapLayers())
+        with answering({"protocol": protocol}):
+            self.dlg._add_layer_to_qgis(self.row("Layers", name))
+        self.said()
+        added = [
+            layer
+            for layer_id, layer in QgsProject.instance().mapLayers().items()
+            if layer_id not in before
+        ]
+        self.added_to_qgis.extend(added)
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].isValid())
+        return added[0]
 
     def features(self, **params):
         """The SQL view's features over WFS, or GeoServer's refusal."""
@@ -622,6 +626,13 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertIsInstance(self.features(viewparams="n:3) AS g; --"), str)
         box = self.view()["latLonBoundingBox"]
         self.assertTrue(7 < box["minx"] < box["maxx"] < 8, box)
+
+    def test_38b_add_the_new_layer_to_qgis(self):
+        # Published after test_37 read the workspace's capabilities: QGIS kept
+        # those and did not find it.
+        for protocol in ("WFS", "WMS", "WMTS"):
+            with self.subTest(protocol=protocol):
+                self.add_to_qgis("live_view", protocol)
 
     def test_39_edit_the_sql_view(self):
         # As the web interface can leave it: another client's metadata entry,

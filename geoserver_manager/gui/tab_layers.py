@@ -10,9 +10,17 @@ Used as a mixin for GeoServerMainDialog.
 import math
 import re
 import threading
+from contextlib import contextmanager
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
-from qgis.core import QgsDataSourceUri, QgsProject, QgsRasterLayer, QgsVectorLayer
+from qgis.core import (
+    QgsDataSourceUri,
+    QgsNetworkAccessManager,
+    QgsProject,
+    QgsRasterLayer,
+    QgsSettings,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import QApplication, QDialog, QMessageBox
@@ -67,6 +75,32 @@ _WMTS_READ = threading.Lock()
 # GeoServer's layer types, as /rest/layers writes them. The Type column
 # carries them verbatim: they decide which resource a row's actions talk to.
 VECTOR, RASTER, WMS, WMTS = "VECTOR", "RASTER", "WMS", "WMTS"
+
+
+@contextmanager
+def _fresh_capabilities(base):
+    """Make QGIS read a service's capabilities again for the layers built here.
+
+    QGIS keeps those of WMS and WMTS on disk for a day, those of WFS in memory
+    for a minute (3.40 to 4.2). A layer published since then was "not found".
+    """
+    cache = QgsNetworkAccessManager.instance().cache()
+    for request in (  # as QGIS writes them
+        "ows?SERVICE=WMS&REQUEST=GetCapabilities",
+        "ows?SERVICE=WFS&REQUEST=GetCapabilities&ACCEPTVERSIONS=2.0.0,1.1.0,1.0.0",
+        "gwc/service/wmts?REQUEST=GetCapabilities&SERVICE=WMS&REQUEST=GetCapabilities",
+    ):
+        cache.remove(QUrl(f"{base}/{request}"))
+    settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+    stored = settings.value(key)
+    settings.setValue(key, 0)
+    try:
+        yield
+    finally:
+        if stored is None:
+            settings.remove(key)
+        elif str(stored) != "0":  # another thread is in here: it puts its own back
+            settings.setValue(key, stored)
 
 
 # Every user-visible string in this file goes through translate() with this
@@ -1607,7 +1641,17 @@ class LayerTabMixin:
 
     # -- Add to QGIS ----------------------------------------------------------
 
-    def _server_layer(self, protocol, qualified_name, title):
+    @staticmethod
+    def _project_crs():
+        """The CRS to ask a project's WMS images in, read on the GUI thread.
+
+        In another one QGIS warps every image: letters came out narrower and
+        thin lines broke.
+        """
+        crs = QgsProject.instance().crs().authid()
+        return crs if crs.startswith("EPSG:") else "EPSG:4326"
+
+    def _server_layer(self, protocol, qualified_name, title, crs="EPSG:4326"):
         """A QGIS layer of one of this server's layers, as WMS, WMTS or WFS.
 
         The constructor reads the capabilities: a request, so build it in a
@@ -1615,10 +1659,9 @@ class LayerTabMixin:
         A WFS layer is refused first when its capabilities point elsewhere.
         """
         settings = self.plg_settings.get_plg_settings()
+        workspace = qualified_name.rpartition(":")[0]
         if protocol == "WFS":
-            self._refuse_foreign_wfs(
-                qualified_name.rpartition(":")[0], settings.geoserver_url
-            )
+            self._refuse_foreign_wfs(workspace, settings.geoserver_url)
 
         def build(qualified_tiles=False):
             uri, provider = self._layer_uri(
@@ -1630,11 +1673,13 @@ class LayerTabMixin:
                 # worker, and the auth database is the GUI thread's.
                 (settings.geoserver_username, settings.geoserver_password),
                 qualified_tiles=qualified_tiles,
+                crs=crs,
             )
             layer_class = QgsVectorLayer if provider == "WFS" else QgsRasterLayer
             return layer_class(uri, title, provider)
 
-        layer = build()
+        with _fresh_capabilities(self._service_base(settings.geoserver_url, workspace)):
+            layer = build()
         if (
             protocol == "WMTS"
             and self.gs_cloud
@@ -1648,6 +1693,12 @@ class LayerTabMixin:
             # replace its error with "ws:layer not found".
             layer = build(qualified_tiles=True)
         return layer
+
+    @staticmethod
+    def _service_base(base_url, workspace):
+        """The address of a workspace's own services, or of the global ones."""
+        base = base_url.rstrip("/")
+        return f"{base}/{quote(workspace, safe='')}" if workspace else base
 
     def _refuse_foreign_wfs(self, workspace_name, base_url):
         """Refuse a WFS whose capabilities send QGIS to another address.
@@ -1690,6 +1741,7 @@ class LayerTabMixin:
         authcfg="",
         credentials=("", ""),
         qualified_tiles=False,
+        crs="EPSG:4326",
     ):
         """Provider URI for one GeoServer layer. Returns (uri, provider_key).
 
@@ -1714,11 +1766,11 @@ class LayerTabMixin:
         `qualified_tiles` asks a workspace's WMTS endpoint for the qualified
         name: GeoServer Cloud 3.0.2 lists every layer there qualified, where
         GeoServer and Cloud 2.28.6 list that workspace's layers bare.
+
+        `crs` is for the images of WMS only: a WFS and a WMTS bring their own.
         """
-        base = base_url.rstrip("/")
         workspace, _, name = qualified_name.rpartition(":")
-        if workspace:
-            base = f"{base}/{quote(workspace, safe='')}"
+        base = LayerTabMixin._service_base(base_url, workspace)
         username, password = credentials
         if authcfg:
             auth = f"&authcfg={authcfg}"
@@ -1731,7 +1783,7 @@ class LayerTabMixin:
             auth = ""
         if protocol == "WMS":
             return (
-                f"crs=EPSG:4326&format=image/png&layers={name}&styles="
+                f"crs={crs}&format=image/png&layers={name}&styles="
                 f"&url={base}/ows&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
                 "wms",
             )
@@ -1930,10 +1982,11 @@ class LayerTabMixin:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         protocol = dlg.get_values()["protocol"]
+        crs = self._project_crs()
 
         def build():
             return self._valid_layer(
-                self._server_layer(protocol, f"{ws_name}:{name}", name)
+                self._server_layer(protocol, f"{ws_name}:{name}", name, crs)
             )
 
         # Built and checked here, not through iface.addRasterLayer(), so an

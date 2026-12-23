@@ -1047,14 +1047,17 @@ class TestDeleteAndAddToQgis(unittest.TestCase):
         ):
             self.dlg._add_group_to_qgis(["tasmania", GLOBAL, "SINGLE", "2"])
             self.dlg._add_group_to_qgis(["roads_group", "topp", "CONTAINER", "1"])
-        self.assertEqual(instance.call_count, 2)
+            instance().crs().authid.return_value = "EPSG:2154"
+            self.dlg._add_group_to_qgis(["tasmania", GLOBAL, "SINGLE", "2"])
+        self.assertEqual(instance().addMapLayer.call_count, 3)
+        self.assertIn("crs=EPSG:2154&", built[2][0])  # the project's
         self.assertIn("layers=tasmania&", built[0][0])  # global: the bare name
         self.assertIn("url=http://gs.example.org/geoserver/ows&", built[0][0])
         # a workspace group: bare too, on its workspace's own service
         self.assertIn("layers=roads_group&", built[1][0])
         self.assertIn("url=http://gs.example.org/geoserver/topp/ows&", built[1][0])
         self.assertIn("authcfg=abc123", built[0][0])
-        self.assertEqual([provider for _uri, _name, provider in built], ["wms", "wms"])
+        self.assertEqual({provider for _uri, _name, provider in built}, {"wms"})
 
 
 class TestPreviewInBrowser(unittest.TestCase):
