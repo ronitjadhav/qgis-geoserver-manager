@@ -554,7 +554,10 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
         self.errors, self.successes = [], []
         self.dlg.show_error_message = self.errors.append
         self.dlg.show_success_message = self.successes.append
-        self.dlg._warn_if_reaches_nothing = lambda *args, **kwargs: None
+        self.checked = []
+        self.dlg._warn_if_store_unreachable = lambda name, read, was=None: (
+            self.checked.append((name, was))
+        )
         self.dlg._load_datastores = lambda: None
 
     def edit(self, meanwhile, **typed):
@@ -609,6 +612,12 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
         self.assertEqual(sent["connection_parameters"]["charset"], "UTF-8")
         # Left out of the PUT, so GeoServer keeps theirs.
         self.assertIsNone(sent["description"])
+
+    def test_the_check_after_a_rename_knows_the_old_name(self):
+        # The warning about the old name closes only then.
+        self.dlg._rename_datastore = lambda *names: None
+        self.edit(lambda gs: None, name="new")
+        self.assertEqual(self.checked, [("topp:new", "topp:shp")])
 
 
 # GET /rest/workspaces/sf/datastores/sf.json on 2.27: no "type" at all.
