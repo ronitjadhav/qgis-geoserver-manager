@@ -8,8 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   published. QGIS kept the earlier list of the workspace's layers, for WFS a
   minute and for WMTS a day, so the new layer was "not found".
 - **Fixed.** A layer or a layer group added as WMS comes in the CRS of the
-  project. It always came in EPSG:4326, so QGIS stretched its labels and broke
-  its thin lines.
+  project, when GeoServer can draw it there. It always came in EPSG:4326, so
+  QGIS stretched its labels and broke its thin lines.
 
 ## 1.1.0 - 2026-12-03
 

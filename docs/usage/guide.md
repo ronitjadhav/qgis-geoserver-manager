@@ -264,7 +264,7 @@ says why, so the layer keeps working.
 
 | Icon | Action | What it does |
 | :--- | :----- | :----------- |
-| Layers with a plus | **Add to QGIS** | Load the layer as WMS, WMTS or (for a vector) WFS. A WMS comes in the CRS of the project. With the encrypted store, the project file holds only an authentication id, never the password. |
+| Layers with a plus | **Add to QGIS** | Load the layer as WMS, WMTS or (for a vector) WFS. A WMS comes in the CRS of the project, or in EPSG:4326 when GeoServer cannot draw it there. With the encrypted store, the project file holds only an authentication id, never the password. |
 | Eye | **Preview** | Show the layer on a map inside QGIS, without adding it to the project. |
 | Browser with an arrow | **Preview in a browser** | Open GeoServer's own preview page on the extent of the layer. |
 | Brush | **Set style** | Pick the default style, and the other styles a client can ask for. |

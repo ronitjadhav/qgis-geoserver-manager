@@ -14,6 +14,7 @@ from contextlib import contextmanager
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from qgis.core import (
+    Qgis,
     QgsDataSourceUri,
     QgsNetworkAccessManager,
     QgsProject,
@@ -1652,29 +1653,23 @@ class LayerTabMixin:
 
     # -- Add to QGIS ----------------------------------------------------------
 
-    @staticmethod
-    def _project_crs():
-        """The CRS to ask a project's WMS images in, read on the GUI thread.
-
-        In another one QGIS warps every image: letters came out narrower and
-        thin lines broke.
-        """
-        crs = QgsProject.instance().crs().authid()
-        return crs if crs.startswith("EPSG:") else "EPSG:4326"
-
-    def _server_layer(self, protocol, qualified_name, title, crs="EPSG:4326"):
+    def _server_layer(self, protocol, qualified_name, title, crs=None):
         """A QGIS layer of one of this server's layers, as WMS, WMTS or WFS.
 
         The constructor reads the capabilities: a request, so build it in a
         worker (_fetch). It may be invalid; _valid_layer() makes that an error.
         A WFS layer is refused first when its capabilities point elsewhere.
+
+        `crs` is the project's, read on the GUI thread. A WMS asks for its images
+        in it when GeoServer draws them right there. In another one QGIS warps
+        every image: letters came out narrower and thin lines broke.
         """
         settings = self.plg_settings.get_plg_settings()
         workspace = qualified_name.rpartition(":")[0]
         if protocol == "WFS":
             self._refuse_foreign_wfs(workspace, settings.geoserver_url)
 
-        def build(qualified_tiles=False):
+        def build(crs="EPSG:4326", qualified_tiles=False):
             uri, provider = self._layer_uri(
                 protocol,
                 settings.geoserver_url,
@@ -1691,6 +1686,13 @@ class LayerTabMixin:
 
         with _fresh_capabilities(self._service_base(settings.geoserver_url, workspace)):
             layer = build()
+            if (
+                protocol == "WMS"
+                and crs is not None
+                and layer.isValid()
+                and self._draws_in(crs, workspace, layer.extent())
+            ):
+                layer = build(crs.authid())  # QGIS has the capabilities now
         if (
             protocol == "WMTS"
             and self.gs_cloud
@@ -1704,6 +1706,37 @@ class LayerTabMixin:
             # replace its error with "ws:layer not found".
             layer = build(qualified_tiles=True)
         return layer
+
+    def _draws_in(self, crs, workspace, extent):
+        """Whether GeoServer draws a layer of this WGS 84 extent right in `crs`."""
+        east, north = Qgis.CrsAxisDirection.East, Qgis.CrsAxisDirection.North
+        if (
+            not crs.authid().startswith("EPSG:")
+            or crs.isGeographic()  # EPSG:4326 looks the same
+            # QGIS turns the images of one that counts to the west or the south.
+            or crs.axisOrdering() not in ([east, north], [north, east])
+            # GeoServer cuts a UTM map 45 degrees from the middle of its zone.
+            or not crs.bounds().buffered(30).contains(extent)
+        ):
+            return False
+        # The capabilities list codes that GeoServer cannot decode. Asked for a map
+        # without a layer, it refuses such a code before the missing layer.
+        # TODO(#1): get_map() wants a layer, and reads the capabilities first.
+        endpoints = self.gs.ows_service.ows_endpoints
+        path = endpoints.workspace_wms(workspace) if workspace else endpoints.wms()
+        params = {
+            "service": "WMS",
+            "version": "1.3.0",
+            "request": "GetMap",
+            "crs": crs.authid(),
+            "width": 1,
+            "height": 1,
+        }
+        try:
+            return "LayerNotDefined" in self._raw_rest("get", path, params=params).text
+        except Exception as error:  # the layer is there, in EPSG:4326
+            self.log(f"GeoServer did not say whether it draws {crs.authid()}: {error}")
+            return False
 
     @staticmethod
     def _service_base(base_url, workspace):
@@ -1993,7 +2026,7 @@ class LayerTabMixin:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         protocol = dlg.get_values()["protocol"]
-        crs = self._project_crs()
+        crs = QgsProject.instance().crs()
 
         def build():
             return self._valid_layer(

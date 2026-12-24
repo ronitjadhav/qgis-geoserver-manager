@@ -23,7 +23,13 @@ from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import requests
-from qgis.core import QgsProject
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsMapRendererParallelJob,
+    QgsMapSettings,
+    QgsProject,
+)
+from qgis.PyQt.QtCore import QCoreApplication, QSize, Qt
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QSpinBox
 from qgis.testing import start_app, unittest
 
@@ -558,6 +564,32 @@ class TestLiveGeoServer(unittest.TestCase):
                 layer = self.add_to_qgis("archsites", protocol)
                 if protocol == "WFS":
                     self.assertGreater(layer.featureCount(), 0)
+
+    def test_37b_a_wms_is_drawn_whatever_the_projects_crs_is(self):
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        # GeoServer lists EPSG:6933 in its capabilities, and cannot decode it.
+        for own, images in (("EPSG:3857",) * 2, ("EPSG:6933", "EPSG:4326")):
+            with self.subTest(crs=own):
+                crs = QgsCoordinateReferenceSystem(own)
+                project.setCrs(crs)
+                layer = self.add_to_qgis("archsites", "WMS")
+                self.assertEqual(layer.crs().authid(), images)
+                settings = QgsMapSettings()
+                settings.setLayers([layer])
+                settings.setDestinationCrs(crs)
+                settings.setExtent(
+                    settings.layerExtentToOutputExtent(layer, layer.extent())
+                )
+                settings.setOutputSize(QSize(60, 60))
+                settings.setBackgroundColor(Qt.GlobalColor.transparent)
+                job = QgsMapRendererParallelJob(settings)
+                job.start()
+                while job.isActive():
+                    QCoreApplication.processEvents()
+                image = job.renderedImage()
+                points = [(x, y) for x in range(60) for y in range(60)]
+                self.assertTrue(any(image.pixelColor(*at).alpha() for at in points))
 
     def add_to_qgis(self, name, protocol):
         before = set(QgsProject.instance().mapLayers())

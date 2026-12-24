@@ -19,7 +19,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from qgis.core import QgsCoordinateReferenceSystem, QgsProject, QgsSettings
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsProject,
+    QgsRectangle,
+    QgsSettings,
+)
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -815,30 +820,70 @@ class TestAddToQgis(unittest.TestCase):
 
     def test_a_wms_layer_asks_for_images_in_the_projects_crs(self):
         """They always came in EPSG:4326, and QGIS warped them: labels were
-        squeezed and thin lines broke in every other project."""
+        squeezed and thin lines broke in every other project. In some CRSs a
+        layer was then added without an error, and its map was empty, turned
+        or cut: those keep EPSG:4326."""
 
         class Accepting(ResourceFormDialog):
             def exec(self):
                 self.set_values({"protocol": "WMS"})
                 return QDialog.DialogCode.Accepted
 
+        class Layer:
+            def __init__(self, uri, title, provider):
+                self.crs = uri.partition("&")[0]
+                self.extent = lambda: QgsRectangle(*box)  # WGS 84
+
+            def isValid(self):  # noqa: N802
+                return True
+
+        def raw_rest(method, path, params):
+            asked.append((method, path, params["request"], params["crs"]))
+            if params["crs"] == "EPSG:2056":
+                raise RuntimeError("HTTP 400: no answer that helps")
+            if params["crs"] == "EPSG:6933":  # listed in the capabilities
+                return SimpleNamespace(
+                    text='<ServiceException code="InvalidCRS" locator="crs">'
+                )
+            return SimpleNamespace(text='<ServiceException code="LayerNotDefined">')
+
         project = QgsProject.instance()
         self.addCleanup(project.setCrs, project.crs())
         dlg = SyncDialog()
         dlg.plg_settings = FakePrefs(self.BASE, credentials=("", ""))
-        built = []
+        endpoints = SimpleNamespace(workspace_wms="/{}/wms".format)
+        dlg.gs = SimpleNamespace(ows_service=SimpleNamespace(ows_endpoints=endpoints))
+        dlg._raw_rest = raw_rest
+        added, asked = [], []
+        france, world = (-5, 41, 10, 52), (-180, -90, 180, 83)
         with (
             patch.object(tab_layers, "ResourceFormDialog", Accepting),
-            patch.object(tab_layers, "QgsRasterLayer", lambda *a: built.append(a)),
+            patch.object(tab_layers, "QgsRasterLayer", Layer),
+            patch.object(project, "addMapLayer", added.append),
         ):
-            for crs in ("EPSG:2154", "", "ESRI:54030"):
-                project.setCrs(QgsCoordinateReferenceSystem(crs))
-                dlg._add_layer_to_qgis(["dem", "topp", "RASTER", "dem", ""])
-            dlg._server_layer("WMS", "topp:dem", "dem")  # the preview's
-        self.assertEqual(
-            [uri.partition("&")[0] for uri, _title, _provider in built],
-            ["crs=EPSG:2154"] + ["crs=EPSG:4326"] * 3,
-        )
+            for crs, box, wanted, question in (
+                ("EPSG:2154", france, "EPSG:2154", True),
+                ("EPSG:3857", world, "EPSG:3857", True),
+                ("EPSG:31467", france, "EPSG:31467", True),  # northing first
+                ("EPSG:32631", france, "EPSG:32631", True),
+                ("EPSG:32631", world, "EPSG:4326", False),  # cut at 45 degrees
+                ("EPSG:2053", (28, -33, 30, -22), "EPSG:4326", False),  # turned
+                ("EPSG:6933", world, "EPSG:4326", True),  # empty
+                ("EPSG:2056", france, "EPSG:4326", True),
+                ("EPSG:4258", france, "EPSG:4326", False),
+                ("ESRI:54030", world, "EPSG:4326", False),
+                ("", france, "EPSG:4326", False),
+            ):
+                with self.subTest(crs=crs, box=box):
+                    asked.clear()
+                    project.setCrs(QgsCoordinateReferenceSystem(crs))
+                    dlg._add_layer_to_qgis(["dem", "topp", "RASTER", "dem", ""])
+                    self.assertEqual(added.pop().crs, f"crs={wanted}")
+                    self.assertEqual(
+                        asked, [("get", "/topp/wms", "GetMap", crs)] * question
+                    )
+            preview = dlg._server_layer("WMS", "topp:dem", "dem")
+        self.assertEqual(preview.crs, "crs=EPSG:4326")
 
     def test_an_invalid_layer_gives_the_providers_reason_as_text(self):
         """The layer's own error is HTML: its <p> blocks pushed the reason
