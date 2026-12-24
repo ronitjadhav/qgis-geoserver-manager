@@ -1280,7 +1280,7 @@ class DatastoreTabMixin:
         shapefile = values.get("type") == "Shapefile"
         listing = "available_with_geom" if shapefile else "available"
         self._warn_if_store_unreachable(
-            name, lambda: self._available_tables(ws, name, listing)
+            f"{ws}:{name}", lambda: self._available_tables(ws, name, listing)
         )
 
     def _reset_datastore(self, row_data):

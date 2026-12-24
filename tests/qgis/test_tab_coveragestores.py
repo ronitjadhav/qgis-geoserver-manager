@@ -1338,7 +1338,7 @@ class TestANewStoreIsChecked(unittest.TestCase):
         with patch.object(tab_coveragestores, "ResourceFormDialog", Filling):
             dlg._add_coverage_store()
         self.assertEqual(len(warnings), 1)
-        self.assertIn("GeoServer cannot read 'dem_bad' (HTTP 500:", warnings[0])
+        self.assertIn("GeoServer cannot read 'sf:dem_bad' (HTTP 500:", warnings[0])
         self.assertIn("Show the log", warnings[0])
         # A reset said "GeoServer re-reads it", in green, and nothing more.
         dlg._raw_rest = lambda method, path, **kwargs: None

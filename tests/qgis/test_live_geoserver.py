@@ -418,7 +418,7 @@ class TestLiveGeoServer(unittest.TestCase):
         self.dlg._reset_datastore(self.row("Datastores", "no_file"))
         for banners in (created, self.banners):
             self.assertEqual([level for level, _text in banners], ["ok", "warning"])
-            self.assertIn("GeoServer cannot read 'no_file'", banners[1][1])
+            self.assertIn(f"GeoServer cannot read '{WS}:no_file'", banners[1][1])
         self.rest("delete", f"workspaces/{WS}/datastores/no_file")
 
     # -- Layers --------------------------------------------------------------

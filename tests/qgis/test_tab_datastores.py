@@ -934,7 +934,7 @@ class TestStoreReachAndReset(unittest.TestCase):
 
         dlg._available_tables = unreachable
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
-        self.assertIn("GeoServer cannot read 'pg' (HTTP 500: Connection", warnings[0])
+        self.assertIn("GeoServer cannot read 'topp:pg' (HTTP 500:", warnings[0])
         self.assertIn("postgis2). Check", warnings[0])
 
     def test_a_store_that_answers_says_nothing_more(self):
@@ -1006,7 +1006,7 @@ class TestStoreReachAndReset(unittest.TestCase):
             raise RuntimeError("HTTP 500: Index 0 out of bounds")
 
         _sent, (warning,) = self.reset(broken)
-        self.assertIn("GeoServer cannot read 'roads' (HTTP 500: Index 0", warning)
+        self.assertIn("GeoServer cannot read 'topp:roads' (HTTP 500: Index 0", warning)
 
 
 class TestDatastoreUpdate(unittest.TestCase):
