@@ -51,7 +51,9 @@ These rules prevent regressions found in testing or observed against GeoServer. 
    reset the table *before* it started the task, which is what keeps "no stale rows"
    true here too. An upload's `work(task)` is held to the same rule. The file, the paths and the
    REST client are arguments captured on the GUI side, and progress goes through
-   `task.setProgress`.
+   `task.setProgress`. A project layer is written by one of QGIS's own writer tasks
+   (`toolbelt/qgis_export`). The task copies the layer on the GUI thread and writes it
+   in a worker. A modal box with Cancel is on screen until the file is ready.
 10. **A loaded table outlives its connection.** `refresh_ui()` clears `self.gs` at once
    and re-probes in a task. So for up to `PROBE_TIMEOUT`, the rows on screen and their
    buttons belong to a client that is gone. Every user-triggered action therefore

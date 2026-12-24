@@ -6,8 +6,8 @@ a GeoPackage for a vector layer, a GeoTIFF for a raster.
 
 `geoserver_name` imports nothing from QGIS, so the naming rules (the part that
 is easy to get subtly wrong) are tested in an interpreter without QGIS, like
-the CI unit job. The export functions read a live layer and must run on the
-GUI thread (invariant 9 in docs/development/invariants.md).
+the CI unit job. The export functions take their copy of a live layer, so they
+are called on the GUI thread (invariant 9 in docs/development/invariants.md).
 """
 
 import re
@@ -79,19 +79,82 @@ def reprojection_target(layer):
     return QgsCoordinateReferenceSystem("EPSG:4326")
 
 
-def export_to_geopackage(layer, path, table_name, target_crs=None):
+def _write(task, parent):
+    """Run one of QGIS's writer tasks; return its reason when it cannot write.
+
+    The task took its copy of the layer when it was built, and writes in a
+    worker, so QGIS stays alive. After 0.3 s a box shows the progress and a
+    Cancel, which raises Abandoned. The box is application-modal, and no input
+    is taken while it is not on screen: nothing can change or remove the
+    layer, or start a second export, before the file is written.
+    """
+    from qgis.core import QgsApplication
+    from qgis.PyQt import sip
+    from qgis.PyQt.QtCore import QCoreApplication, QEventLoop, Qt, QTimer
+    from qgis.PyQt.QtWidgets import QProgressDialog
+
+    from geoserver_manager.__about__ import __title__
+    from geoserver_manager.toolbelt.rest import Abandoned
+
+    outcome, loop = [], QEventLoop()
+    no_input = QEventLoop.ProcessEventsFlag.ExcludeUserInputEvents
+
+    def ended(error=None, reason=""):
+        # Asked here: QGIS deletes the task soon after.
+        outcome.extend((task.isCanceled(), reason or error))
+        loop.quit()
+
+    def progress(percent):
+        if sip.isdeleted(box):  # the plugin was unloaded
+            task.cancel()
+        elif not box.wasCanceled():
+            box.setValue(int(percent))
+
+    label = QCoreApplication.translate("QgisExport", "Exporting…")
+    task.setDescription(label)  # else QGIS names the temporary file
+    task.writeComplete.connect(lambda _path: ended())
+    task.errorOccurred.connect(ended)
+    QgsApplication.taskManager().addTask(task)
+    QTimer.singleShot(300, loop.quit)
+    loop.exec(no_input)
+    if not outcome:
+        box = QProgressDialog(parent)
+        box.setWindowTitle(__title__)
+        box.setLabelText(label)
+        box.setWindowModality(Qt.WindowModality.ApplicationModal)
+        box.setMinimumDuration(0)
+        box.setAutoReset(False)  # else it goes at 100, before the file is closed
+        box.canceled.connect(task.cancel)
+        box.canceled.connect(loop.quit)
+        task.progressChanged.connect(progress)
+        box.show()
+        loop.exec()
+        if not outcome:  # cancelled: the writer stops in a moment
+            loop.exec(no_input)
+        if sip.isdeleted(box):  # its file was ready first: nobody can use it
+            raise Abandoned
+        box.hide()
+        box.deleteLater()
+    if not outcome or outcome[0]:
+        raise Abandoned
+    return outcome[1]
+
+
+def export_to_geopackage(layer, path, table_name, target_crs=None, parent=None):
     """Write one QGIS vector layer into a single-table GeoPackage.
 
     GUI thread only. The table name becomes the published layer's name, because
     GeoServer configures a feature type per table when the file is uploaded.
     With `target_crs` the geometries are reprojected on the way and the table
-    is written in that CRS. Raises RuntimeError with QGIS's own message when
-    the write fails.
+    is written in that CRS. `parent` is the window the progress box belongs
+    to. Raises RuntimeError with QGIS's own message when the write fails, and
+    Abandoned on Cancel.
     """
     from qgis.core import (
         QgsCoordinateTransform,
         QgsCoordinateTransformContext,
         QgsVectorFileWriter,
+        QgsVectorFileWriterTask,
     )
 
     options = QgsVectorFileWriter.SaveVectorOptions()
@@ -104,20 +167,19 @@ def export_to_geopackage(layer, path, table_name, target_crs=None):
         options.ct = QgsCoordinateTransform(
             layer.crs(), target_crs, QgsCoordinateTransformContext()
         )
-    result = QgsVectorFileWriter.writeAsVectorFormatV3(
-        layer, str(path), QgsCoordinateTransformContext(), options
-    )
-    # (error code, message, …); the tuple grew across QGIS versions.
-    if result[0] != QgsVectorFileWriter.WriterError.NoError:
+    failure = _write(QgsVectorFileWriterTask(layer, str(path), options), parent)
+    if failure is not None and layer.fields().lookupField("fid") != -1:
+        # GeoPackage's key is called "fid" too, and takes no text and no repeats
+        # (a merge, a new feature). Under another name, the field stays as it is.
+        options.layerOptions = ["FID=gsm_fid"]
+        failure = _write(QgsVectorFileWriterTask(layer, str(path), options), parent)
+    if failure is not None:
         from qgis.PyQt.QtCore import QCoreApplication
 
-        detail = next(
-            (item for item in result[1:] if isinstance(item, str) and item), ""
-        )
         raise RuntimeError(
             QCoreApplication.translate(
                 "QgisExport", "QGIS could not write '{}' as a GeoPackage: {}"
-            ).format(layer.name(), detail or result[0])
+            ).format(layer.name(), failure)
         )
     return path
 
@@ -128,7 +190,9 @@ def local_geotiff_path(layer):
     Such a file is uploaded as it is: re-encoding costs time and, without the
     source's compression and overviews, often space. A subdataset, a remote
     /vsicurl/ file or a layer whose CRS was overridden in QGIS is not "the file
-    as it is", so those go through export_to_geotiff.
+    as it is", so those go through export_to_geotiff. So does a file that QGIS
+    places by another one beside it (.aux.xml, .tfw): GeoServer gets the .tif
+    alone, and refused it with a bare 500 or published it somewhere else.
     """
     from pathlib import Path
 
@@ -142,23 +206,27 @@ def local_geotiff_path(layer):
     path = Path(str(parts.get("path") or layer.source()))
     if path.suffix.lower() not in (".tif", ".tiff") or not path.is_file():
         return None
-    if layer.crs() != layer.dataProvider().crs():
+    alone = QgsProviderRegistry.instance().createProvider(
+        "gdal", f"{path}|option:GEOREF_SOURCES=INTERNAL"
+    )
+    if alone.crs() != layer.crs() or alone.extent() != layer.extent():
         return None
     return path
 
 
-def export_to_geotiff(layer, path):
+def export_to_geotiff(layer, path, parent=None):
     """Write a QGIS raster layer as a tiled, DEFLATE-compressed GeoTIFF.
 
     GUI thread only. The grid is the provider's own (no resampling), and the
     CRS is the layer's: a CRS override set in QGIS is written into the file,
     which is what an override means, without reprojecting the pixels
-    (measured). Raises RuntimeError when QGIS cannot write it.
+    (measured). `parent` is the window the progress box belongs to. Raises
+    RuntimeError when QGIS cannot write it, and Abandoned on Cancel.
     """
     from qgis.core import (
-        Qgis,
         QgsCoordinateTransformContext,
         QgsRasterFileWriter,
+        QgsRasterFileWriterTask,
         QgsRasterPipe,
     )
     from qgis.PyQt.QtCore import QCoreApplication
@@ -176,8 +244,9 @@ def export_to_geotiff(layer, path):
     # setCreateOptions is deprecated in favour of setCreationOptions, which
     # QGIS 3.40 does not have yet.
     set_options = getattr(writer, "setCreationOptions", None) or writer.setCreateOptions
-    set_options(["COMPRESS=DEFLATE", "TILED=YES"])
-    result = writer.writeRaster(
+    set_options(["COMPRESS=DEFLATE", "TILED=YES", "NUM_THREADS=ALL_CPUS"])
+    task = QgsRasterFileWriterTask(
+        writer,
         pipe,
         provider.xSize(),
         provider.ySize(),
@@ -185,10 +254,11 @@ def export_to_geotiff(layer, path):
         layer.crs(),
         QgsCoordinateTransformContext(),
     )
-    if result != Qgis.RasterFileWriterResult.Success:
+    failure = _write(task, parent)
+    if failure is not None:
         raise RuntimeError(
             QCoreApplication.translate(
                 "QgisExport", "QGIS could not write '{}' as a GeoTIFF ({})."
-            ).format(layer.name(), result)
+            ).format(layer.name(), failure)
         )
     return path

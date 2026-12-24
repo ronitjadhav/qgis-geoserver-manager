@@ -157,7 +157,9 @@ A coverage store holds raster data, such as a GeoTIFF.
 ```
 
 The last source uploads your raster. The plugin writes it to a compressed
-GeoTIFF first, unless it already is a plain local GeoTIFF. GeoServer then
+GeoTIFF first, unless it already is a plain local GeoTIFF. A GeoTIFF with its
+position or its CRS in a file beside it (`.aux.xml`, `.tfw`) is written too,
+because GeoServer gets the `.tif` alone. GeoServer then
 creates the store, the coverage and the layer in one request. Tick
 **Replace it if it already exists** to overwrite an earlier upload. The form
 refuses a layer without an EPSG code before anything is sent.
@@ -226,6 +228,11 @@ WMTS.
 
 Publishing a table. The **Table** list only offers the tables not published yet.
 ```
+
+A project layer is written to a file before the upload. When that takes a
+moment, a box shows the progress, with **Cancel**. The field `fid` of a vector
+becomes the id of its features, as in every GeoPackage. When its values repeat
+or are text, for example after a merge, it becomes an attribute instead.
 
 The upload runs as a QGIS task. The task bar shows its progress, and the
 **Refresh** button turns into **Cancel**. The plugin first makes the layer

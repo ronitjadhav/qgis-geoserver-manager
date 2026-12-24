@@ -4513,6 +4513,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <translation>'{}' hat kein KBS. Legen Sie zuerst eines in den Layereigenschaften fest.</translation>
     </message>
     <message>
+        <location filename="../../toolbelt/qgis_export.py" line="113" />
+        <source>Exporting…</source>
+        <translation>Wird exportiert…</translation>
+    </message>
+    <message>
         <location filename="../../toolbelt/qgis_export.py" line="118" />
         <source>QGIS could not write '{}' as a GeoPackage: {}</source>
         <translation>QGIS konnte '{}' nicht als GeoPackage schreiben: {}</translation>

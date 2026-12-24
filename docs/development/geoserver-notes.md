@@ -310,7 +310,11 @@ carries a `TODO(#1)` comment at the call site.
   A column added to the GeoPackage is served at once, by REST and by
   DescribeFeatureType (measured on 2.28.5). No reset has to follow it. A QGIS layer
   name must pass `toolbelt/qgis_export.geoserver_name()` first: it becomes a WFS type
-  name, so it has to be an XML NCName.
+  name, so it has to be an XML NCName. GeoPackage calls its key column `fid`, and
+  GeoServer serves the key as the feature's id, not as an attribute. GDAL refuses a
+  layer whose own `fid` repeats or holds text. `export_to_geopackage` then writes it
+  again with a key called `gsm_fid`. GeoServer serves `fid` as an ordinary attribute
+  there (measured on 2.28.5 and 3.0.2).
 - **Publishing a QGIS raster** (rows 31–32 of #1) uploads a GeoTIFF:
   `PUT .../coveragestores/{name}/file.geotiff?configure=first&coverageName={name}`
   with `Content-Type: image/tiff`. Measured on 2.28.5: GeoServer saves the body as
@@ -321,10 +325,17 @@ carries a `TODO(#1)` comment at the call site.
   *Replace* is the same request again. A partial coverage PUT merges (`title`,
   `abstract`, `keywords`). Deleting the store, or even its workspace, leaves the file
   in the data directory. On the QGIS side, `QgsRasterFileWriter` honours
-  `COMPRESS=DEFLATE` and `TILED=YES`. Given the layer's CRS, it writes a CRS override
+  `COMPRESS=DEFLATE`, `TILED=YES` and `NUM_THREADS=ALL_CPUS`. The last one writes 36
+  million RGB pixels in 0.5 s instead of 1.3 s (16 threads).
+  Given the layer's CRS, it writes a CRS override
   into the file *without* reprojecting the pixels, which is what an override means.
   So `export_to_geotiff` passes `layer.crs()`. A raster that already is a plain local
-  GeoTIFF (no subdataset, no `/vsicurl/`, no override) is uploaded as it is.
+  GeoTIFF (no subdataset, no `/vsicurl/`, no override) is uploaded as it is. GeoServer
+  gets the `.tif` alone. So `local_geotiff_path` compares its own position and CRS with
+  the layer's, which can come from an `.aux.xml` or a `.tfw` beside it. Without a
+  position, GeoServer 2.28.5 answers a 500 "Error while storing uploaded file:" with no
+  reason. Without a CRS, it publishes the raster as EPSG:404000. With another position,
+  it publishes the raster there.
   GeoServer's `description` on a configured coverage is its own "Generated from
   <file>" note; the abstract is `abstract`, and the viewer prefers that.
   **A cancelled upload** (measured with the body aborted at 1.5 of 18 MB): a first

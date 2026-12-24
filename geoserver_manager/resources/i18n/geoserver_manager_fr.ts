@@ -4513,6 +4513,11 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
         <translation>'{}' n'a pas de SCR. Définissez-en un d'abord dans les propriétés de la couche.</translation>
     </message>
     <message>
+        <location filename="../../toolbelt/qgis_export.py" line="113" />
+        <source>Exporting…</source>
+        <translation>Exportation…</translation>
+    </message>
+    <message>
         <location filename="../../toolbelt/qgis_export.py" line="118" />
         <source>QGIS could not write '{}' as a GeoPackage: {}</source>
         <translation>QGIS n'a pas pu écrire '{}' en GeoPackage : {}</translation>

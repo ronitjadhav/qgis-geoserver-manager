@@ -2,6 +2,20 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** QGIS no longer freezes while a large project layer is written to
+  a file before its upload. A box shows the progress, and its **Cancel** stops
+  the export.
+- **Changed.** A raster is written to a GeoTIFF with all processors of the
+  computer. That takes less than half the time on four of them.
+- **Fixed.** A layer whose field `fid` repeats or holds text is published, with
+  `fid` as an attribute. It was refused after a merge or a split, or with one
+  new feature that was not saved.
+- **Fixed.** A GeoTIFF with its position or its CRS in a file beside it
+  (`.aux.xml`, `.tfw`) is published where QGIS shows it. GeoServer refused it
+  with an HTTP 500, or published it somewhere else.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer
