@@ -1949,9 +1949,9 @@
         <translation>Warten auf GeoServer…</translation>
     </message>
     <message>
-        <location filename="../../gui/dlg_main.py" line="2496" />
-        <source>'{}' was saved, but GeoServer cannot read it: {} Check the connection, the path and the password. The server log says why: Server tab, Logging, Show the log.</source>
-        <translation>'{}' wurde gespeichert, aber GeoServer kann ihn nicht lesen: {} Prüfen Sie Verbindung, Pfad und Passwort. Den Grund nennt das Serverprotokoll: Reiter Server, Protokollierung, Protokoll anzeigen.</translation>
+        <location filename="../../gui/dlg_main.py" line="2500" />
+        <source>GeoServer cannot read '{}' ({}). Check the connection, the path and the password. The server log says why: Server tab, Logging, Show the log.</source>
+        <translation>GeoServer kann '{}' nicht lesen ({}). Prüfen Sie Verbindung, Pfad und Passwort. Den Grund nennt das Serverprotokoll: Reiter Server, Protokollierung, Protokoll anzeigen.</translation>
     </message>
     <message numerus="yes">
         <location filename="../../gui/dlg_main.py" line="2520" />
@@ -3738,6 +3738,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <translation>Ein Intervall mit Auflösung</translation>
     </message>
     <message>
+        <location filename="../../gui/tab_layers.py" line="541" />
+        <source>GeoServer's own default</source>
+        <translation>Der Standardwert von GeoServer</translation>
+    </message>
+    <message>
         <location filename="../../gui/tab_layers.py" line="540" />
         <source>The smallest value</source>
         <translation>Der kleinste Wert</translation>
@@ -3923,6 +3928,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <location filename="../../gui/tab_layers.py" line="731" />
         <source>The {} dimension's default needs a reference value.</source>
         <translation>Der Standardwert der Dimension {} braucht einen Referenzwert.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers.py" line="741" />
+        <source>GeoServer cannot read the reference value '{}'. Write a time as 2026-01-01T00:00:00Z, an elevation as a number.</source>
+        <translation>GeoServer kann den Referenzwert '{}' nicht lesen. Schreiben Sie eine Zeit als 2026-01-01T00:00:00Z, eine Höhe als Zahl.</translation>
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="746" />
@@ -5676,6 +5686,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <location filename="../../gui/tab_workspaces.py" line="587" />
         <source>Workspace '{}' already exists.</source>
         <translation>Arbeitsbereich '{}' ist bereits vorhanden.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/tab_workspaces.py" line="604" />
+        <source>Workspace '{}' is no longer on the server: it was deleted or renamed since the form opened. Refresh the list.</source>
+        <translation>Arbeitsbereich '{}' ist nicht mehr auf dem Server: Er wurde gelöscht oder umbenannt, seit das Formular geöffnet wurde. Aktualisieren Sie die Liste.</translation>
     </message>
     <message>
         <location filename="../../gui/tab_workspaces.py" line="614" />

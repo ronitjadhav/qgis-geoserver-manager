@@ -30,6 +30,7 @@ from geoserver_manager.toolbelt.payload import (
     dimension_form_values,
     keyword_list,
     metadata_entries,
+    reads_reference,
     text_of,
     unwrap,
     view_form_values,
@@ -537,6 +538,7 @@ class LayerTabMixin:
             ),
         ]
         strategies = [
+            (translate("LayerTabMixin", "GeoServer's own default"), "BUILTIN"),
             (translate("LayerTabMixin", "The smallest value"), "MINIMUM"),
             (translate("LayerTabMixin", "The largest value"), "MAXIMUM"),
             (
@@ -723,15 +725,24 @@ class LayerTabMixin:
                         "none it can use.",
                     ).format(name)
                 )
-            if (
-                values.get(f"{dimension}_default") in ("NEAREST", "FIXED")
-                and not (values.get(f"{dimension}_reference") or "").strip()
-            ):
+            strategy = values.get(f"{dimension}_default")
+            reference = (values.get(f"{dimension}_reference") or "").strip()
+            if strategy in ("NEAREST", "FIXED") and not reference:
                 raise ValueError(
                     translate(
                         "LayerTabMixin",
                         "The {} dimension's default needs a reference value.",
                     ).format(name)
+                )
+            if strategy in ("NEAREST", "FIXED") and not reads_reference(
+                dimension, strategy, reference
+            ):
+                raise ValueError(
+                    translate(
+                        "LayerTabMixin",
+                        "GeoServer cannot read the reference value '{}'. Write a "
+                        "time as 2026-01-01T00:00:00Z, an elevation as a number.",
+                    ).format(reference)
                 )
             if (
                 dimension == "elevation"
@@ -905,7 +916,8 @@ class LayerTabMixin:
             values = dict(values, **typed)
 
         def check(after):
-            self._check_dimensions(after)
+            if self._dimensions_changed(before, after):
+                self._check_dimensions(after)
             self._check_layer_edit(
                 ws_name, name, self._layer_changes(before, after, kind)[0] or {}
             )

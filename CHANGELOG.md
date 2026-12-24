@@ -2,6 +2,23 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** A time or elevation reference value that GeoServer cannot read was
+  saved, and the layer then left the capabilities. The form now refuses such a
+  value, and says how to write it.
+- **Fixed.** The **Time** and **Elevation** tabs show GeoServer's own default
+  when the layer has no other. They showed the smallest value, and the next
+  save stored it. The map then went from the newest day to the oldest.
+- **Fixed.** A save of a workspace that was deleted while its form was open
+  changed the service settings of the whole server. The form now refuses it.
+- **Fixed.** A workspace edit that GeoServer refuses says "saved" only when a
+  part of it was.
+- **Fixed.** A shapefile datastore with a wrong path says so when you save it.
+  **Reset** says so too, for each store that GeoServer cannot open.
+- **Fixed.** When GeoServer cannot open a datastore, **Publish a Layer** says
+  why its list of tables is empty.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

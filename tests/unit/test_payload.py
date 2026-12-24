@@ -14,6 +14,7 @@ from geoserver_manager.toolbelt.payload import (
     dimension_attributes,
     dimension_form_values,
     name_of,
+    reads_reference,
     time_resolution,
     unwrap,
     view_form_values,
@@ -288,6 +289,78 @@ class TestDimensions(unittest.TestCase):
         self.assertEqual(values["time_default"], "MAXIMUM")
         self.assertFalse(values["elevation_enabled"])
         self.assertEqual(values["elevation_units"], "EPSG:5030")
+        # Nothing stored: GeoServer takes its own default, not the smallest.
+        self.assertEqual(values["elevation_default"], "BUILTIN")
+
+    def test_a_reference_value_is_read_as_geoserver_reads_it(self):
+        """Measured on 2.28.5 and 3.0.2: GeoServer stores any text, and one it
+        cannot read breaks every map of the layer."""
+        for dimension, strategy, read, refused in (
+            (
+                "time",
+                "NEAREST",
+                (
+                    "2026-01-05T00:00:00Z",
+                    "2026-01-05T00:00:00.000Z",
+                    "2026-01-05T00:00:00",
+                    "2026-01-05T00:00:00+01:00",
+                    "current",
+                ),
+                (
+                    "2026",
+                    "2026-01-05",
+                    "2026-01-05 12:00",
+                    "2026-01-05T12:00Z",
+                    "2026-02-30T00:00:00Z",
+                    "01/02/2026",
+                    "now",
+                    "P1D",
+                    "2026-01-05T00:00:00Z/2026-01-09T00:00:00Z",
+                ),
+            ),
+            (
+                "time",
+                "FIXED",
+                (
+                    "2026",
+                    "2026-01",
+                    "2026-01-05",
+                    "2026-01-05T12:00Z",
+                    "2026-01-05T00:00:00.000Z",
+                    "2026-01-05/2026-01-09",
+                    "2026-01-05/P4D",
+                    "P4D/2026-01-05",
+                    "2026-01-05/current",
+                    "P1D/PRESENT",
+                    "PRESENT",
+                    "now",
+                ),
+                (
+                    "01/02/2026",
+                    "2026-01-05 12:00",
+                    "2026-01-05T00:00:00",
+                    "2026-01-05T00:00:00+01:00",
+                    "yesterday",
+                    "P1D",
+                    "P1D/CURRENT",
+                    "2026-01-05/PRESENT",
+                    "now/P1D",
+                ),
+            ),
+            ("elevation", "NEAREST", ("10", "-10.5", "1e3"), ("10 m", "10,5", "10/40")),
+            (
+                "elevation",
+                "FIXED",
+                ("10", "10.5", "10/40"),
+                ("10 m", "10,5", "nan", "inf", "10/20/30", "10/", ""),
+            ),
+        ):
+            for text in read:
+                with self.subTest(dimension=dimension, strategy=strategy, read=text):
+                    self.assertTrue(reads_reference(dimension, strategy, text))
+            for text in refused:
+                with self.subTest(dimension=dimension, strategy=strategy, no=text):
+                    self.assertFalse(reads_reference(dimension, strategy, text))
 
     def test_a_time_resolution_takes_the_largest_unit_it_fills(self):
         self.assertEqual(time_resolution(2 * 604_800_000), (2, "weeks"))

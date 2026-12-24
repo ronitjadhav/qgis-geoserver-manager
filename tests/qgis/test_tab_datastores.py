@@ -929,23 +929,37 @@ class TestStoreReachAndReset(unittest.TestCase):
         warnings = []
         dlg.show_warning_message = warnings.append
 
-        def unreachable(ws, name):
-            raise RuntimeError("HTTP 500: Connection refused to host postgis2")
+        def unreachable(ws, name, listing):
+            raise RuntimeError("HTTP 500: Connection refused to host postgis2.")
 
         dlg._available_tables = unreachable
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
-        self.assertIn("'pg' was saved, but GeoServer cannot read it", warnings[0])
-        self.assertIn("Connection refused", warnings[0])
+        self.assertIn("GeoServer cannot read 'topp:pg' (HTTP 500:", warnings[0])
+        self.assertIn("postgis2). Check", warnings[0])
 
     def test_a_store_that_answers_says_nothing_more(self):
         dlg = SyncDialog()
         warnings = []
         dlg.show_warning_message = warnings.append
-        dlg._available_tables = lambda ws, name: ["roads"]
+        dlg._available_tables = lambda ws, name, listing: ["roads"]
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
         self.assertEqual(warnings, [])
 
-    def test_reset_posts_to_the_datastores_reset_path(self):
+    def test_a_shapefile_is_checked_by_the_list_that_opens_it(self):
+        """GeoServer names a shapefile's table from its path: with a wrong
+        path, `list=available` answers 200 (measured on 2.28.5 and 3.0.2)."""
+        dlg = SyncDialog()
+        asked = []
+        dlg._available_tables = lambda ws, name, listing: asked.append(listing) or []
+        for store_type in ("Shapefile", "PostGIS"):
+            dlg._warn_if_reaches_nothing(
+                {"workspace": "topp", "name": "s", "type": store_type}
+            )
+        self.assertEqual(asked, ["available_with_geom", "available"])
+
+    def reset(self, answer):
+        """Reset the shapefile store 'roads'; `answer` is what listing it does."""
+
         class GS:
             class rest_service:
                 class rest_endpoints:
@@ -953,13 +967,46 @@ class TestStoreReachAndReset(unittest.TestCase):
                     def datastore(ws, ds):
                         return f"/rest/workspaces/{ws}/datastores/{ds}.json"
 
+                    @staticmethod
+                    def featuretypes(ws, ds):
+                        return f"/rest/workspaces/{ws}/datastores/{ds}/fts"
+
         dlg = SyncDialog()
         dlg.gs = GS()
-        sent = []
-        dlg._raw_rest = lambda method, path, **kw: sent.append((method, path))
+        sent, warnings = [], []
+
+        def raw_rest(method, path, params=None, **kwargs):
+            sent.append((method, path, params))
+            if method == "get":
+                return answer()
+
+        dlg._raw_rest = raw_rest
         dlg.show_success_message = lambda text: None
-        dlg._reset_datastore(["pg", "topp", "PostGIS", "Yes"])
-        self.assertEqual(sent, [("post", "/rest/workspaces/topp/datastores/pg/reset")])
+        dlg.show_warning_message = warnings.append
+        dlg._reset_datastore(["roads", "topp", "Shapefile", "Yes"])
+        return sent, warnings
+
+    def test_reset_posts_to_the_datastores_reset_path_and_reads_the_store(self):
+        response = mock.Mock(json=lambda: {"list": {"string": ["roads"]}})
+        sent, warnings = self.reset(lambda: response)
+        path = "/rest/workspaces/topp/datastores/roads"
+        self.assertEqual(
+            sent,
+            [
+                ("post", f"{path}/reset", None),
+                ("get", f"{path}/fts", {"list": "available_with_geom"}),
+            ],
+        )
+        self.assertEqual(warnings, [])
+
+    def test_a_reset_of_a_store_geoserver_cannot_open_says_so(self):
+        """It said "GeoServer re-reads it", in green, and nothing more."""
+
+        def broken():
+            raise RuntimeError("HTTP 500: Index 0 out of bounds")
+
+        _sent, (warning,) = self.reset(broken)
+        self.assertIn("GeoServer cannot read 'topp:roads' (HTTP 500: Index 0", warning)
 
 
 class TestDatastoreUpdate(unittest.TestCase):
