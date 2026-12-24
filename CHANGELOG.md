@@ -8,8 +8,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   **Refresh**, keeps your search, your page and the row you selected. It went
   back to the first page, and most often lost the search.
 - **Changed.** The search takes more than one word, and full names such as
-  `topp:states`. It also says when it did not look at every column yet. Press
-  Enter to search them all.
+  `topp:states`. It also says when it did not look at every column yet. If no
+  row matches, press Enter to search them all.
 - **Fixed.** Ctrl+click and Shift+click on a name select the row. Each click
   opened a form too.
 - **Fixed.** The Tab key goes from the list to the buttons of its rows, as the

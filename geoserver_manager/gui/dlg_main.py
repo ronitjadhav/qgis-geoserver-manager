@@ -322,8 +322,9 @@ class GeoServerMainDialog(
         self._detail_columns = ()  # the columns _row_detail fills
         self._cell_display = {}  # column -> label for a value (see _setup_table)
         self._table_generation = 0  # bumped per table: a late fill is dropped
-        self._place = None  # (tab, server) of the search, the page and the row below
+        self._place = None  # (tab, connection) of the search, the page and the row
         self._chosen = None  # (name, workspace) of the row that was selected
+        self._found = None, ()  # the last search, and the rows it found
         self._why_empty = None  # what a load that failed or was cancelled left
         # A running batch of deletes: its own slot, so a tab switch or F5 (which
         # supersede `_task`) cannot stop it half way without a word.
@@ -1317,7 +1318,7 @@ class GeoServerMainDialog(
             self.lbl_page_info.setText(self._empty_state_text())
             return
         self._reset_table_state()
-        place = (index, self.plg_settings.get_plg_settings().geoserver_url)
+        place = (index, self.gs_connection)
         if place != self._place:
             # Another list. The same one again (a save, F5, an upload) keeps its
             # search, its page and its row.
@@ -1468,8 +1469,12 @@ class GeoServerMainDialog(
     def _apply_filter(self, page=0):
         """Filter _all_rows by the current search text, then show a page."""
         words = self.searchBox.text().lower().split()
+        search = (self._place, words)
+        before = self._found[1] if self._found[0] == search else ()
 
         def matches(row):
+            if self._pending(row) and tuple(row[:2]) in before:
+                return True  # loaded again: the column that matched is empty
             # What the cell shows, and what it holds: "raster" finds a
             # "RASTER" layer shown as "Raster". And the full name, "topp:states".
             texts = [":".join(map(str, row[1::-1]))]
@@ -1481,6 +1486,8 @@ class GeoServerMainDialog(
         self._filtered_rows = [
             row for row in self._all_rows if not words or matches(row)
         ]
+        if self._all_rows:
+            self._found = search, {tuple(row[:2]) for row in self._filtered_rows}
         if (
             self._sort is not None
             and self._sort[0] in self._detail_columns
@@ -1645,9 +1652,9 @@ class GeoServerMainDialog(
         return shown.format(start + 1, min(start + self._page_size, total))
 
     def _searched_in_part(self):
-        """Whether the search has rows whose details are not loaded yet."""
+        """Whether the search has rows whose details are not there."""
         return bool(self.searchBox.text().strip()) and any(
-            map(self._pending, self._all_rows)
+            map(self._unread, self._all_rows)
         )
 
     def _empty_state_text(self):
@@ -1912,6 +1919,11 @@ class GeoServerMainDialog(
             for column in self._detail_columns
         )
 
+    def _unread(self, row):
+        """True while a row is pending, and if it could not be read: all dashes."""
+        cells = {row[column] for column in self._detail_columns if column < len(row)}
+        return self._pending(row) or cells == {"-"}
+
     def _apply_details(self, rows, results):
         """Write fetched cells into the rows, in place. Returns the failures.
 
@@ -1932,7 +1944,8 @@ class GeoServerMainDialog(
         return failures
 
     def _repaint_details(self):
-        """Refresh the visible detail cells, keeping the selection."""
+        """Refresh the visible detail cells and the line under them, keeping the
+        selection."""
         start = self._current_page * self._page_size
         for index in range(self.resultsTable.rowCount()):
             if start + index >= len(self._filtered_rows):
@@ -1944,6 +1957,7 @@ class GeoServerMainDialog(
                     text = self._cell_label(column, row[column])
                     item.setText(text)
                     item.setToolTip(text)  # as _show_page does
+        self.lbl_page_info.setText(self._page_info_text())
 
     def _fill_details(self, rows):
         """Fetch the pending detail cells of these rows in the background.
@@ -1981,12 +1995,12 @@ class GeoServerMainDialog(
         )
 
     def _complete_rows(self, rows):
-        """Fetch the pending cells of these rows now, waiting. False on failure.
+        """Fetch the missing cells of these rows now, waiting. False on failure.
 
         What a row action or a sort on a detail column needs: the
         row's full values, not the marker.
         """
-        todo = [row for row in rows if self._pending(row)]
+        todo = [row for row in rows if self._unread(row)]
         if not todo or self._row_detail is None:
             return True
         if not self._require_connection():

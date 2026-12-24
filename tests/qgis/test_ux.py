@@ -679,11 +679,12 @@ class TestTheListKeepsItsPlace(unittest.TestCase):
     def setUp(self):
         self.dlg = SyncDialog()
         self.dlg.gs = object()
-        self.dlg.plg_settings = FakePrefs(url="http://one/geoserver")
+        self.dlg.gs_connection = ("http://one/geoserver", True, "admin", "x")
         self.rows = [[f"road{n:02}", "topp"] for n in range(50)]
         for _label, _icon, loader in self.dlg.TABS:
             setattr(self.dlg, loader, self.load)
-        self.dlg._on_nav_changed(0)
+        self.dlg.navList.setCurrentRow(0)
+        self.dlg._reload_current_tab()
 
     def load(self):
         self.dlg._setup_table(["Name", "Workspace"])
@@ -737,14 +738,18 @@ class TestTheListKeepsItsPlace(unittest.TestCase):
         self.load()
         self.assertEqual(self.place()[2], [])
 
-    def test_another_tab_or_server_starts_anew(self):
+    def test_another_tab_server_or_account_starts_anew(self):
         self.go_to_page_2()
-        self.dlg._on_nav_changed(1)
+        self.dlg.navList.setCurrentRow(1)
         self.assertEqual(self.place(), ("", 0, []))
-        self.go_to_page_2()
-        self.dlg.plg_settings = FakePrefs(url="http://two/geoserver")
-        self.dlg._reload_current_tab()
-        self.assertEqual(self.place(), ("", 0, []))
+        for connection in (
+            ("http://two/geoserver", True, "admin", "x"),
+            ("http://two/geoserver", True, "guest", "x"),
+        ):
+            self.go_to_page_2()
+            self.dlg.gs_connection = connection  # as _build_client sets it
+            self.dlg._reload_current_tab()
+            self.assertEqual(self.place(), ("", 0, []), connection)
 
 
 class TestNavTooltips(unittest.TestCase):
