@@ -98,7 +98,8 @@ carries a `TODO(#1)` comment at the call site.
   QGIS made in C++ ("disconnect() failed", measured), so the dialog connects after the
   canvas and undoes both. When GeoServer refuses a GetMap, the render reports no error
   and the map is white. QGIS writes the answer into its message log only, with the URL
-  of the request, so the dialog listens there for its own layer. QGIS 4.2 sends these
+  of the request. So the dialog listens there for its own address and layer, because the
+  project can hold a layer of the same name from another server. QGIS 4.2 sends these
   messages through `messageReceivedWithFormat` instead of `messageReceived`. The URL is
   decoded in part: a space stays a space, an ampersand is `%26`. When QGIS cannot
   load a layer, it says "Cannot calculate extent" whatever the reason. It can be a

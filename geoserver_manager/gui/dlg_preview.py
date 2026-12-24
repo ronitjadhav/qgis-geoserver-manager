@@ -17,10 +17,11 @@ from qgis.core import (
     QgsApplication,
     QgsCoordinateReferenceSystem,
     QgsProject,
+    QgsProviderRegistry,
     QgsRectangle,
 )
 from qgis.gui import QgsMapCanvas, QgsMapTool
-from qgis.PyQt.QtCore import QCoreApplication, Qt
+from qgis.PyQt.QtCore import QCoreApplication, Qt, QUrl
 from qgis.PyQt.QtGui import QCursor
 from qgis.PyQt.QtWidgets import (
     QApplication,
@@ -115,7 +116,10 @@ class LayerPreviewDialog(QDialog):
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
         self.resize(900, 600)
         self.layer = layer
-        self._title = title
+        source = QgsProviderRegistry.instance().decodeUri("wms", layer.source())
+        # How QGIS logs a map request of this layer: by its address and its name.
+        address = unquote(QUrl(source.get("url", "")).toString())
+        self._request = f"{address}?", f"LAYERS={title.rpartition(':')[2]}&"
         self._refused = False  # by GeoServer, the map request of this render
 
         self.message = QLabel(self)
@@ -172,9 +176,8 @@ class LayerPreviewDialog(QDialog):
     def _on_logged(self, text, *_tag_and_level):
         """Say why the map stays white. QGIS writes GeoServer's answer to a map
         request into its log only."""
-        workspace, _, name = self._title.rpartition(":")
         request = unquote(text)  # QGIS writes "a b" as it is, "a&b" as "a%26b"
-        ours = f"{workspace}/ows?" in request and f"LAYERS={name}&" in request
+        ours = all(part in request for part in self._request)
         reason = ows_exception(text) if ours else ""
         if reason:
             self._refused = True
