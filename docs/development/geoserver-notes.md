@@ -308,9 +308,22 @@ carries a `TODO(#1)` comment at the call site.
   deleting the store later **leaves the uploaded file** in the data directory. A
   *Replace* (the same PUT onto the existing store) makes GeoServer re-read the table.
   A column added to the GeoPackage is served at once, by REST and by
-  DescribeFeatureType (measured on 2.28.5). No reset has to follow it. A QGIS layer
-  name must pass `toolbelt/qgis_export.geoserver_name()` first: it becomes a WFS type
-  name, so it has to be an XML NCName.
+  DescribeFeatureType (measured on 2.28.5). No reset has to follow it. The title, the
+  abstract and the keywords on the server stay, so the form suggests none for a
+  Replace. A QGIS layer name must pass `toolbelt/qgis_export.geoserver_name()` first: it
+  becomes a WFS type name, so it has to be an XML NCName.
+- **A Replace leaves the old tiles** (measured on 2.28.5 and 3.0.2, vector and
+  raster). GeoServer truncates a cached layer for a new style, but not for a new file.
+  GeoWebCache then answers a HIT with the old data. So `_drop_old_tiles` truncates the
+  layer in the upload's worker, which runs on after a Close. A layer group that shows
+  the layer keeps its own old tiles.
+- **Field names and WFS** (measured on 2.28.5 and 3.0.2). A field name must be an XML
+  name: `Pop 2020`, `2020`, `100%` and `km²` are not. A feature with a value in such a
+  field makes the GML answer an exception, "Error encoding object to xml-element". QGIS
+  then opens the layer as valid, with no feature. GeoJSON and DescribeFeatureType still
+  work. On 2.28.5 a style that uses the field fails too: the attribute is "not found".
+  On 3.0.2 it draws. `qgis_export.wfs_refused_names()` asks expat, which has the same
+  table of letters as GeoServer: `é` and `名` pass, `ș` and `²` do not.
 - **Publishing a QGIS raster** (rows 31–32 of #1) uploads a GeoTIFF:
   `PUT .../coveragestores/{name}/file.geotiff?configure=first&coverageName={name}`
   with `Content-Type: image/tiff`. Measured on 2.28.5: GeoServer saves the body as
@@ -318,9 +331,12 @@ carries a `TODO(#1)` comment at the call site.
   coverage named by `coverageName` (the store's name without it), published as a
   layer with the SRS and bounds read from the file. A second PUT to the same store
   **replaces the file and re-reads the coverage** (no `update` parameter needed), so
-  *Replace* is the same request again. A partial coverage PUT merges (`title`,
-  `abstract`, `keywords`). Deleting the store, or even its workspace, leaves the file
-  in the data directory. On the QGIS side, `QgsRasterFileWriter` honours
+  *Replace* is the same request again. It configures the coverage anew (also on
+  3.0.2). The title and the keywords go back to GeoServer's own, and `advertised` to
+  true. Only the abstract stays. So the form suggests the texts of QGIS for a raster's
+  Replace too. A partial coverage PUT merges (`title`, `abstract`, `keywords`). Deleting
+  the store, or even its workspace, leaves the file in the data directory. On the QGIS
+  side, `QgsRasterFileWriter` honours
   `COMPRESS=DEFLATE` and `TILED=YES`. Given the layer's CRS, it writes a CRS override
   into the file *without* reprojecting the pixels, which is what an override means.
   So `export_to_geotiff` passes `layer.crs()`. A raster that already is a plain local
@@ -330,7 +346,9 @@ carries a `TODO(#1)` comment at the call site.
   **A cancelled upload** (measured with the body aborted at 1.5 of 18 MB): a first
   upload leaves *nothing* (no store, no coverage, no file). A *Replace* keeps the
   store, the coverage and the layer configured, while GeoServer has already deleted
-  the previous file. That is a layer with no data behind it. So the upload streams
+  the previous file. That is a layer with no data behind it. A proxy can store the body
+  first, as nginx does by default. GeoServer then never sees the cancelled request, and
+  the layer still works: the message says "may". So the upload streams
   through `_run_upload`. Its `on_cancel` (`_store_upload_cancelled`, then
   `_report_cancelled_upload`) GETs the store afterwards and says which of the two
   happened. Closing the dialog lets an upload finish instead of stopping it. A
@@ -602,7 +620,8 @@ carries a `TODO(#1)` comment at the call site.
   document is the one GeoServer writes itself, the id left to the server. Truncate is `POST /gwc/rest/masstruncate`
   with `<truncateLayer><layerName>…` sent as **`text/xml`** (200, empty body).
   `application/xml` there is a 400 "Format extension unknown", while the layer PUTs
-  take `application/xml`. The seed endpoint wants one request per gridset × format.
+  take `application/xml`. A layer GWC does not cache is a 400 "Could not find layer".
+  The seed endpoint wants one request per gridset × format.
   `DELETE /gwc/rest/layers/{name}.json` drops the tiles and the configuration and
   leaves the layer published. `get_gwc_layer()` / `delete_gwc_layer()` take a
   workspace and a layer, so a global layer group (cached under its bare name) goes

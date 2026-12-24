@@ -2750,7 +2750,8 @@ class GeoServerMainDialog(
         was already sent. An aborted *Replace* keeps the store, its layer and
         its configuration, but GeoServer has already deleted the previous
         file (a layer with no data behind it), so that one is a warning with
-        the way out.
+        the way out. It says "may": behind a proxy that stores the body
+        first, as nginx does, GeoServer saw nothing and the layer still works.
 
         :param kind: "datastore" / "coverage store", translated by the caller.
         :param tab: the tab to look at, translated by the caller.
@@ -2766,8 +2767,8 @@ class GeoServerMainDialog(
         if kept:
             message = self.tr(
                 "Upload of '{name}' cancelled: GeoServer kept the {kind} and its "
-                "layer, but had already removed their data file. Upload it again with "
-                "Replace ticked, or delete the {kind}."
+                "layer, but may have removed their data file. If the layer no longer "
+                "works, upload it again with Replace ticked, or delete the {kind}."
             )
         elif kept is None:
             message = self.tr(

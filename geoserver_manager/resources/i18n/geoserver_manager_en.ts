@@ -2004,8 +2004,8 @@
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../gui/dlg_main.py" line="2767" />
-        <source>Upload of '{name}' cancelled: GeoServer kept the {kind} and its layer, but had already removed their data file. Upload it again with Replace ticked, or delete the {kind}.</source>
+        <location filename="../../gui/dlg_main.py" line="2768" />
+        <source>Upload of '{name}' cancelled: GeoServer kept the {kind} and its layer, but may have removed their data file. If the layer no longer works, upload it again with Replace ticked, or delete the {kind}.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -2269,6 +2269,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_gwc.py" line="539" />
         <source>'{}' is cached already.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_gwc.py" line="598" />
+        <source>Failed to truncate the tile cache of '{}': {}</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -3396,8 +3401,8 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         </translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="538" />
-        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store.
+        <location filename="../../gui/tab_layers_publish.py" line="590" />
+        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store. The title, the abstract and the keywords come from QGIS too. A vector that it replaces keeps those of the server.
 
 {}</source>
         <translation type="unfinished" />
@@ -3458,6 +3463,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_layers_publish.py" line="792" />
         <source>Layer '{}' published. Style '{}' already existed, so it stays as it is, not assigned to the layer.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers_publish.py" line="870" />
+        <source>WFS clients such as QGIS cannot read layer '{}' with these field names: {}. Rename them in QGIS (a to z, digits and _, a letter first), then publish again with Replace ticked.</source>
         <translation type="unfinished" />
     </message>
     <message>
