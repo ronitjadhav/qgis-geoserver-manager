@@ -98,8 +98,8 @@ to work on them, and links to the page that teaches each practice.
   (`show_*_message`); the details go to the QGIS log
   (`self.log(..., log_level=Qgis.MessageLevel.Critical)`). `_run_action` does
   both. An error or a warning **stays until closed** (duration 0): it says
-  what to do next, and used to be gone in 5 s. The next try of the same
-  connection or store closes it (`_tried_again`). A success fades. A response
+  what to do next, and used to be gone in 5 s. The result of a new try of
+  the same connection or store replaces it (`_problem`). A success fades. A response
   body reaches a banner only through `toolbelt.rest.summarise_body` (first
   line, 300 characters, markup reduced to its title). A Tomcat error page or a
   proxy login page is not an explanation.

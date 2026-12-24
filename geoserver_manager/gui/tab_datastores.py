@@ -1269,15 +1269,15 @@ class DatastoreTabMixin:
                     values["name"]
                 )
             )
-            self._warn_if_reaches_nothing(values)
+            self._warn_if_reaches_nothing(values, was=f"{ws_name}:{ds_name}")
             self._load_datastores()
 
-    def _warn_if_reaches_nothing(self, values):
+    def _warn_if_reaches_nothing(self, values, was=None):
         """Listing the store's unpublished tables makes GeoServer connect: a
         wrong host, password or path shows now, not at the first layer."""
         ws, name = values["workspace"], values["name"]
         self._warn_if_store_unreachable(
-            f"{ws}:{name}", lambda: self._available_tables(ws, name)
+            f"{ws}:{name}", lambda: self._available_tables(ws, name), was
         )
 
     def _reset_datastore(self, row_data):

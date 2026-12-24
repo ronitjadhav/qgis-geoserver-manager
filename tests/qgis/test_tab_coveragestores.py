@@ -406,7 +406,7 @@ class TestStoreAndCoverageDetail(unittest.TestCase):
         dlg._raw_rest = lambda method, path, **kw: sent.append((method, path, kw))
         dlg._coverage_store_detail = lambda ws, name: dict(SFDEM_STORE)
         dlg._published_coverage_names = lambda ws, name: ["sfdem"]
-        dlg._warn_if_store_unreachable = lambda name, read: None
+        dlg._warn_if_store_unreachable = lambda *args, **kwargs: None
         dlg._load_coverage_stores = lambda: None
         dlg.show_success_message = lambda text: None
 

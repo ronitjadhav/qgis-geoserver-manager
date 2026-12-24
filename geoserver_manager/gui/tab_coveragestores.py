@@ -375,6 +375,7 @@ class CoverageStoreTabMixin:
             self._warn_if_store_unreachable(
                 f"{ws_name}:{saved}",
                 lambda: self._fetch_list(self.gs.get_coverages, ws_name, saved),
+                was=f"{ws_name}:{name}",
             )
             self._load_coverage_stores()
 

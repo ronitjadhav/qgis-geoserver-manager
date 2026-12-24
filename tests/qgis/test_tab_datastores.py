@@ -554,7 +554,7 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
         self.errors, self.successes = [], []
         self.dlg.show_error_message = self.errors.append
         self.dlg.show_success_message = self.successes.append
-        self.dlg._warn_if_reaches_nothing = lambda values: None
+        self.dlg._warn_if_reaches_nothing = lambda *args, **kwargs: None
         self.dlg._load_datastores = lambda: None
 
     def edit(self, meanwhile, **typed):
@@ -706,7 +706,7 @@ class TestStoreWithoutAType(unittest.TestCase):
         self.assertIn("not a valid name", str(caught.exception))
 
     def test_it_opens_in_the_parameter_editor_and_saves_without_a_type(self):
-        self.dlg._warn_if_reaches_nothing = lambda values: None
+        self.dlg._warn_if_reaches_nothing = lambda *args, **kwargs: None
         self.dlg._load_datastores = lambda: None
         errors = []
         self.dlg.show_error_message = errors.append

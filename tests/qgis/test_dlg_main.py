@@ -1342,11 +1342,28 @@ class TestTheMessageBar(unittest.TestCase):
         """Every row moved down by one and a half rows, and back up when a
         success faded: a click at that moment hit another row."""
         table = self.dlg.resultsTable
-        row = table.visualItemRect(table.item(3, 0)).topLeft()
-        before = table.viewport().mapTo(self.dlg, row)
-        self.dlg.show_success_message("Layer added.")
-        QApplication.processEvents()
-        self.assertEqual(table.viewport().mapTo(self.dlg, row), before)
+
+        def place():
+            QApplication.processEvents()
+            row = table.visualItemRect(table.item(19, 0)).topLeft()
+            return table.viewport().mapTo(self.dlg, row)
+
+        for end in (False, True):
+            with self.subTest(scrolled_to_the_end=end):
+                bar = table.verticalScrollBar()
+                bar.setValue(bar.maximum() if end else 0)
+                before = place()
+                self.dlg.show_success_message("Layer added.")
+                self.assertEqual(place(), before)
+                self.bar.clearWidgets()
+                self.assertEqual(place(), before)
+
+    def test_a_repeated_message_is_shown_once(self):
+        """Each Refresh repeats the warning about what it could not list."""
+        for _ in range(3):
+            self.dlg.show_warning_message("1 item could not be listed: a:b.")
+        self.dlg.show_error_message("1 item could not be listed: a:b.")
+        self.assertEqual(len(self.bar.items()), 2)
 
     def test_a_message_shows_all_its_lines(self):
         """QGIS shows 1.75 lines, and a refused delete has its reason on the
@@ -1379,6 +1396,8 @@ class TestTheMessageBar(unittest.TestCase):
         texts = [item.text() for item in self.bar.items()]
         self.assertEqual(len(texts), 2, texts)
         self.assertFalse(any("'topp:pg'" in text for text in texts), texts)
+        self.dlg._warn_if_store_unreachable("sf:new", lambda: None, was="sf:pg")
+        self.assertEqual(len(self.bar.items()), 1)  # renamed, and it works
 
         self.dlg.plg_settings = FakePrefs(url="http://127.0.0.1:1/geoserver")
         self.dlg._probe = lambda gs, url: ("Server unreachable", "Nothing answers.")
@@ -1386,14 +1405,32 @@ class TestTheMessageBar(unittest.TestCase):
         self.dlg.refresh_ui()
         texts = [item.text() for item in self.bar.items()]
         self.assertEqual(texts.count("Nothing answers."), 1, texts)
-        self.dlg._probe = lambda gs, url: None
+        during = []
+        self.dlg._probe = lambda gs, url: during.extend(self.bar.items())
         self.dlg._fetch_version_label = lambda gs: "GeoServer 2.28.5"
         self.dlg._restricted = lambda gs: False
         self.dlg._on_nav_changed = lambda index: None
         self.dlg.refresh_ui()
+        self.assertEqual(len(during), 2)  # a try can be cancelled: it stays till then
         texts = [item.text() for item in self.bar.items()]
         self.assertNotIn("Nothing answers.", texts)
         self.assertIn("Another one", texts)
+
+    def test_a_warning_about_a_store_stays_while_nothing_new_is_known(self):
+        def unreachable():
+            raise RuntimeError("HTTP 500: no route to host")
+
+        def cancelled():
+            raise Abandoned
+
+        self.dlg.gs_connection = ("https://a.example.org/geoserver",)
+        self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("topp:pg", cancelled)
+        self.assertEqual(len(self.bar.items()), 1)
+        # The same name on another server is another store.
+        self.dlg.gs_connection = ("https://b.example.org/geoserver",)
+        self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
+        self.assertEqual(len(self.bar.items()), 1)
 
 
 class TestPartlySaved(unittest.TestCase):

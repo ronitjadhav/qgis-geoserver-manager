@@ -292,7 +292,7 @@ class GeoServerMainDialog(
         )
         self.message_bar_layout.insertWidget(0, self.message_bar)
 
-        self._problems = {}  # what is wrong -> its banner, see _tried_again
+        self._problems = {}  # what is wrong -> its banner, see _problem
         self.splitter.setSizes([160, 740])
 
         self._icon_refresh_timer = QTimer(self)
@@ -561,7 +561,11 @@ class GeoServerMainDialog(
 
     def _push_banner(self, title, text, level, seconds=0):
         """Show a message with all of its text, up to six lines. Returns its item."""
-        item = QgsMessageBarItem(title, banner_html(text), level, seconds)
+        text = banner_html(text)
+        for item in self.message_bar.items():
+            if (item.title(), item.text(), item.level()) == (title, text, level):
+                return item  # shown once, as QGIS's own pushMessage() does
+        item = QgsMessageBarItem(title, text, level, seconds)
         self.message_bar.pushItem(item)
         box = item.findChild(QTextBrowser)
         if box is None:
@@ -578,12 +582,16 @@ class GeoServerMainDialog(
         fit(box.document().size())
         return item
 
-    def _tried_again(self, what):
-        """Close the banner of a problem that is being tried again: errors stay
-        until closed, and this one hid the success that followed it."""
-        item = self._problems.pop(what, None)
-        if item in self.message_bar.items():
-            self.message_bar.popWidget(item)
+    def _problem(self, what, item=None):
+        """The banner a new try of `what` ended with, or None when it works.
+
+        It replaces the banner of the last try: errors stay until closed, and
+        that one hid the success that followed it."""
+        last = self._problems.pop(what, None)
+        if last is not item and last in self.message_bar.items():
+            self.message_bar.popWidget(last)
+        if item is not None:
+            self._problems[what] = item
 
     # -- Connection --------------------------------------------------------
 
@@ -607,12 +615,11 @@ class GeoServerMainDialog(
         """
         if not settings.has_credentials():
             self._set_status(self.tr("Not configured"), "error")
-            self._problems["connection"] = self.show_warning_message(
-                self.tr(
-                    "GeoServer is not configured. Open Settings to add the URL, "
-                    "user name and password."
-                )
+            message = self.tr(
+                "GeoServer is not configured. Open Settings to add the URL, "
+                "user name and password."
             )
+            self._problem("connection", self.show_warning_message(message))
             return None
 
         username, password = settings.get_credentials()
@@ -636,7 +643,7 @@ class GeoServerMainDialog(
                     "authentication database: its master password was probably "
                     "declined. Open Settings and save them again."
                 )
-            self._problems["connection"] = self.show_error_message(message)
+            self._problem("connection", self.show_error_message(message))
             return None
 
         from geoservercloud import GeoServerCloud
@@ -781,7 +788,6 @@ class GeoServerMainDialog(
         """
         if self._refuse_while_writing():
             return
-        self._tried_again("connection")
         self._set_status(self.tr("Connecting…"), "busy")
         self.setWindowTitle(__title__)
         self._fill_profile_switcher()
@@ -813,7 +819,7 @@ class GeoServerMainDialog(
             if problem is not None:
                 status, message = problem
                 self._set_status(status, "error")
-                self._problems["connection"] = self.show_error_message(message)
+                self._problem("connection", self.show_error_message(message))
                 self.log(
                     f"Connection check failed: {status}",
                     log_level=Qgis.MessageLevel.Critical,
@@ -822,6 +828,7 @@ class GeoServerMainDialog(
                 # data in the row cache, reachable through search and pagination.
                 self._reset_table_state()
                 return
+            self._problem("connection")
             self.gs = gs
             self.gs_restricted = restricted
             self.gs_cloud = version.startswith("GeoServer Cloud")
@@ -2517,27 +2524,31 @@ class GeoServerMainDialog(
         dlg.get_widget(picker).currentTextChanged.connect(show)
         show(first)
 
-    def _warn_if_store_unreachable(self, name, read):
+    def _warn_if_store_unreachable(self, name, read, was=None):
         """After a store was saved: make GeoServer open it, and say so if it cannot.
 
         GeoServer stores whatever URL, path or password it is given and only
         fails when a layer is listed or drawn. `read()` is a cheap GET that
         forces the connection (a store's unpublished tables, coverages or
-        remote layers); it runs in the worker behind the waiting box.
+        remote layers); it runs in the worker behind the waiting box. `was` is
+        its name before the save, where that can change.
         """
-        self._tried_again(("store", name))
+        server, item = self.gs_connection and self.gs_connection[0], None
         try:
             self._wait_for(read)
         except Abandoned:
             return
         except Exception as error:  # the reason is what the user needs
-            self._problems["store", name] = self.show_warning_message(
+            item = self.show_warning_message(
                 self.tr(
                     "'{}' was saved, but GeoServer cannot read it: {} Check the "
                     "connection, the path and the password. The server log says "
                     "why: Server tab, Logging, Show the log."
                 ).format(name, self._error_text(error))
             )
+        if was and was != name:
+            self._problem(("store", server, was))
+        self._problem(("store", server, name), item)
 
     def _report_partial_failures(self, failures):
         """One warning banner for the items a listing could not fetch.
