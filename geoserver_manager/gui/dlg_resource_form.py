@@ -86,6 +86,8 @@ Field options:
     - wide (bool): span the whole form, without a label beside the widget
 """
 
+from functools import partial
+
 from qgis.core import Qgis, QgsCoordinateReferenceSystem, QgsProviderRegistry
 from qgis.gui import (
     QgsCodeEditor,
@@ -151,6 +153,13 @@ def as_typed(values):
         key: text(value) if isinstance(value, str) else value
         for key, value in values.items()
     }
+
+
+def _click_label(label, box, event):
+    """A click on the label of a check box ticks it; one dragged away does not."""
+    inside = label.rect().contains(event.pos())
+    if event.button() == Qt.MouseButton.LeftButton and inside:
+        box.click()
 
 
 def _scaled(font, factor):
@@ -358,7 +367,7 @@ class ResourceFormDialog(QDialog):
                 named.setAccessibleName(field["label"])  # for a screen reader
                 named.setAccessibleDescription(help_text or "")
             if isinstance(widget, QCheckBox):
-                label.mouseReleaseEvent = lambda _event, box=widget: box.click()
+                label.mouseReleaseEvent = partial(_click_label, label, widget)
             if help_text:
                 help_label = QLabel(help_text)
                 help_label.setTextFormat(Qt.TextFormat.PlainText)

@@ -560,12 +560,19 @@ class TestKeysAndWheel(unittest.TestCase):
                 self.assertEqual(dlg.get_values(), {"f": value})
 
     def test_a_click_on_the_label_ticks_the_box(self):
-        from qgis.PyQt.QtCore import Qt
+        from qgis.PyQt.QtCore import QPoint, Qt
         from qgis.PyQt.QtTest import QTest
 
         box = {"key": "own", "label": "Own settings", "type": "checkbox"}
         dlg = ResourceFormDialog(title="t", fields=[box])
-        QTest.mouseClick(dlg._row_widgets["own"][0], Qt.MouseButton.LeftButton)
+        label, left = dlg._row_widgets["own"][0], Qt.MouseButton.LeftButton
+        QTest.mouseClick(label, left)
+        self.assertTrue(dlg.get_values()["own"])
+        # As the box itself: not on a right click, nor on a press dragged away.
+        QTest.mouseClick(label, Qt.MouseButton.RightButton)
+        self.assertTrue(dlg.get_values()["own"])
+        QTest.mousePress(label, left)
+        QTest.mouseRelease(label, left, pos=QPoint(-9, 200))
         self.assertTrue(dlg.get_values()["own"])
 
     def test_a_field_tells_a_screen_reader_its_label_and_its_help(self):
