@@ -14,7 +14,6 @@ from qgis.PyQt.QtCore import (
     QEvent,
     QLocale,
     QObject,
-    Qt,
     QTimer,
     QTranslator,
     QUrl,
@@ -318,17 +317,13 @@ class GeoServerManagerPlugin:
             dialog = self.main_dialog = GeoServerMainDialog(
                 self.iface.mainWindow(), self.iface
             )
-        dialog.setWindowState(dialog.windowState() & ~Qt.WindowState.WindowMinimized)
-        if dialog.isVisible() and self._connected_as_saved(dialog, settings):
+        connected = dialog.isVisible() and self._connected_as_saved(dialog, settings)
+        dialog.bring_forward()
+        if connected:
             # Open and connected as saved: the click brings it forward. It used
             # to reconnect and reload the tab, or refuse while an upload ran.
-            dialog.raise_()
-            dialog.activateWindow()
             return
         # refresh_ui only starts the connection probe. It runs in a QgsTask
         # and calls back when it lands, so the window paints straight away
         # even against a host that swallows the SYN (VPN down, firewall DROP).
-        dialog.show()
-        dialog.raise_()
-        dialog.activateWindow()
         dialog.refresh_ui()

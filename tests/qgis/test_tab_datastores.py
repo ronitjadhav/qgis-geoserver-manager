@@ -934,7 +934,7 @@ class TestStoreReachAndReset(unittest.TestCase):
 
         dlg._available_tables = unreachable
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
-        self.assertIn("'pg' was saved, but GeoServer cannot read it", warnings[0])
+        self.assertIn("'topp:pg' was saved, but GeoServer cannot read it", warnings[0])
         self.assertIn("Connection refused", warnings[0])
 
     def test_a_store_that_answers_says_nothing_more(self):

@@ -1591,7 +1591,7 @@ class LayerTabMixin:
         )  # a caller's wait cursor
         try:
             reply = QMessageBox.question(
-                self,
+                self.box_parent or self,
                 translate("LayerTabMixin", "Replace the style?"),
                 translate(
                     "LayerTabMixin",

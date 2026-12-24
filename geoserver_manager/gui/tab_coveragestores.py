@@ -373,7 +373,8 @@ class CoverageStoreTabMixin:
                 )
             )
             self._warn_if_store_unreachable(
-                saved, lambda: self._fetch_list(self.gs.get_coverages, ws_name, saved)
+                f"{ws_name}:{saved}",
+                lambda: self._fetch_list(self.gs.get_coverages, ws_name, saved),
             )
             self._load_coverage_stores()
 
@@ -865,7 +866,7 @@ class CoverageStoreTabMixin:
             # A wrong path is stored all the same (measured): say so now,
             # as the edit form does, not at the first publish.
             self._warn_if_store_unreachable(
-                values["name"],
+                f"{values['workspace']}:{values['name']}",
                 lambda: self._fetch_list(
                     self.gs.get_coverages, values["workspace"], values["name"]
                 ),

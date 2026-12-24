@@ -11,7 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Changed.** Messages appear under the table. They appeared above it and
   moved every row, so a click could hit another row.
 - **Fixed.** An error about the connection or a store closes when the next try
-  works. It came back under a green "Connected".
+  works. It came back under a green "Connected". A warning about a store names
+  its workspace too.
 - **Fixed.** In a narrow window, no button is cut and the search box stays
   inside. That happened on **Tile Cache**, in French and German at the normal
   size too.

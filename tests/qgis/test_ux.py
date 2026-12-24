@@ -16,9 +16,9 @@ from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QTranslator
-from qgis.PyQt.QtGui import QColor, QPalette
+from qgis.PyQt.QtGui import QColor, QGuiApplication, QPalette
 from qgis.PyQt.QtTest import QTest
-from qgis.PyQt.QtWidgets import QApplication
+from qgis.PyQt.QtWidgets import QApplication, QMainWindow
 from qgis.testing import start_app, unittest
 
 from geoserver_manager.gui import dlg_main
@@ -740,8 +740,31 @@ class TestNarrowWindow(unittest.TestCase):
         self.assertEqual(dlg.width(), width)
 
     def test_the_window_does_not_stay_above_qgis(self):
-        # As a dialog of QGIS's window it covered the map until it was closed.
-        self.assertEqual(SyncDialog().windowType(), Qt.WindowType.Window)
+        """As a dialog of QGIS's window it covered the map until it was closed.
+        Wayland and Windows keep each child of a window above it."""
+        qgis = QMainWindow()
+        self.addCleanup(qgis.close)
+        dlg = dlg_main.GeoServerMainDialog(qgis)
+        self.addCleanup(dlg.close)
+        dlg.show()
+        self.assertEqual(dlg.windowType(), Qt.WindowType.Window)
+        self.assertIsNone(dlg.windowHandle().transientParent())
+
+    def test_it_comes_forward_when_it_is_minimised(self):
+        """It stayed away, and QGIS waited for a form over it that nobody saw."""
+        dlg = SyncDialog()
+        dlg._store_settings = lambda: None  # the next test opens as this one closed
+        self.addCleanup(dlg.close)
+        dlg.showMaximized()
+        dlg.setWindowState(dlg.windowState() | Qt.WindowState.WindowMinimized)
+        dlg.bring_forward()
+        self.assertEqual(dlg.windowState(), Qt.WindowState.WindowMaximized)
+        shown = []
+        dlg.showEvent = lambda event: shown.append(event)
+        with patch.object(QGuiApplication, "platformName", lambda: "wayland"):
+            dlg.bring_forward()  # where a program can only open a window anew
+        self.assertEqual(len(shown), 1)
+        self.assertTrue(dlg.isVisible())
 
 
 class TestEnterInTheSearchBox(unittest.TestCase):

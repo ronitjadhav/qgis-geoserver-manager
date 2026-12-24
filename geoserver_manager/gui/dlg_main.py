@@ -31,7 +31,7 @@ from qgis.PyQt.QtCore import (
     QThread,
     QTimer,
 )
-from qgis.PyQt.QtGui import QPalette
+from qgis.PyQt.QtGui import QGuiApplication, QPalette
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QDialog,
@@ -271,6 +271,7 @@ class GeoServerMainDialog(
         super().__init__(parent)
         self.iface = iface
         self.log = PlgLogger().log
+        self.box_parent = None  # QGIS's window, for an action of its Layers panel
         self.gs = None
         self.gs_connection = None  # what self.gs is built from, see _build_client
         self.gs_restricted = False  # the account administers only part of it
@@ -444,6 +445,15 @@ class GeoServerMainDialog(
 
     # -- Settings persistence -----------------------------------------------
 
+    def bring_forward(self):
+        """Show the window in front of the others, also when it is minimised."""
+        if QGuiApplication.platformName().startswith("wayland"):
+            self.hide()  # there only a new window comes to the front
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def showEvent(self, event):  # noqa: N802 (Qt's own spelling)
         # Shown again after Close, by any route: the toolbar, or the layer
         # tree's Publish, which shows the dialog without reconnecting. Reset
@@ -451,6 +461,8 @@ class GeoServerMainDialog(
         # landed afterwards (the table, the upload's title and style, the
         # next layer of a batch) was dropped as if the dialog were gone.
         self._closing = False
+        # A child of QGIS's window stays above it on Wayland and on Windows.
+        self.windowHandle().setTransientParent(None)
         super().showEvent(event)
         if self._reload_on_show:
             # Close dropped a load; the layer tree's Publish shows no new one.
@@ -2296,7 +2308,7 @@ class GeoServerMainDialog(
                 0,
                 0,
                 # A form's own read must block the form, not only this dialog.
-                QApplication.activeModalWidget() or self,
+                QApplication.activeModalWidget() or self.box_parent or self,
             )
             box.setWindowTitle(__title__)
             box.setWindowModality(Qt.WindowModality.ApplicationModal)

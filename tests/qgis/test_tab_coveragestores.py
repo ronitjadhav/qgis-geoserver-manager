@@ -1338,7 +1338,7 @@ class TestANewStoreIsChecked(unittest.TestCase):
         with patch.object(tab_coveragestores, "ResourceFormDialog", Filling):
             dlg._add_coverage_store()
         self.assertEqual(len(warnings), 1)
-        self.assertIn("cannot read it", warnings[0])
+        self.assertIn("'sf:dem_bad' was saved, but GeoServer cannot", warnings[0])
         self.assertIn("Show the log", warnings[0])
 
 

@@ -1372,13 +1372,13 @@ class TestTheMessageBar(unittest.TestCase):
             raise RuntimeError("HTTP 500: no route to host")
 
         self.dlg.show_error_message("Another one")
-        self.dlg._warn_if_store_unreachable("pg", unreachable)
-        self.dlg._warn_if_store_unreachable("other", unreachable)
+        self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("sf:pg", unreachable)
         self.assertEqual(len(self.bar.items()), 3)
-        self.dlg._warn_if_store_unreachable("pg", lambda: None)
+        self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
         texts = [item.text() for item in self.bar.items()]
         self.assertEqual(len(texts), 2, texts)
-        self.assertFalse(any("'pg'" in text for text in texts), texts)
+        self.assertFalse(any("'topp:pg'" in text for text in texts), texts)
 
         self.dlg.plg_settings = FakePrefs(url="http://127.0.0.1:1/geoserver")
         self.dlg._probe = lambda gs, url: ("Server unreachable", "Nothing answers.")
