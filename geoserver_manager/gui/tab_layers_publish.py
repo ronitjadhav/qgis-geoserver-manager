@@ -350,7 +350,7 @@ class LayerPublishMixin:
         last, shown = dlg.property("suggested") or {}, dlg.get_values()
         suggested = _NO_TEXTS
         if layer is not None:
-            suggested = _suggestions(layer, shown["replace"])
+            suggested = _suggestions(layer, shown.get("replace"))
         suggested = {
             key: value
             for key, value in suggested.items()
