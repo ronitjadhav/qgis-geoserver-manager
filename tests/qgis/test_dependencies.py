@@ -59,14 +59,13 @@ class TestRequestsWithSimplejson(unittest.TestCase):
         dependencies.widen_json_errors()  # back to the real class
 
 
-class TestPlusSigns(unittest.TestCase):
-    def test_a_plus_sign_in_a_name_is_quoted(self):
-        """GeoServer reads "+" in a path as a space: deleting the coverage
-        store "a+b" deleted "a b"."""
+class TestNamesInPaths(unittest.TestCase):
+    def setUp(self):
         self.assertTrue(dependencies.ensure_dependencies())
         from geoservercloud import GeoServerCloud
 
-        sent = []
+        self.gs = GeoServerCloud("http://localhost/geoserver", "admin", "secret")
+        self.sent = sent = []
 
         def send(session, request, **kwargs):
             sent.append(request.url)
@@ -74,12 +73,29 @@ class TestPlusSigns(unittest.TestCase):
             response.status_code, response._content = 200, b""
             return response
 
-        gs = GeoServerCloud("http://localhost/geoserver", "admin", "secret")
-        with patch.object(requests.Session, "send", send):
-            gs.delete_coverage_store("ws", "a+b")
-            gs.delete_feature_type("ws", "a%2Bb", "roads+paths")
-        self.assertIn("/coveragestores/a%2Bb.json", sent[0])
-        self.assertIn("/datastores/a%2Bb/featuretypes/roads%2Bpaths.json", sent[1])
+        patcher = patch.object(requests.Session, "send", send)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def test_a_plus_sign_in_a_name_is_quoted(self):
+        """GeoServer reads "+" in a path as a space: deleting the coverage
+        store "a+b" deleted "a b"."""
+        self.gs.delete_coverage_store("ws", "a+b")
+        self.gs.delete_feature_type("ws", "a%2Bb", "roads+paths")
+        self.assertIn("/coveragestores/a%2Bb.json", self.sent[0])
+        self.assertIn("/datastores/a%2Bb/featuretypes/roads%2Bpaths.json", self.sent[1])
+
+    def test_a_space_goes_as_a_plus_sign_to_geoserver_cloud(self):
+        """Its firewall refuses every path with a "%", so nothing with a space
+        in its name opened. GeoServer keeps the correct "%20"."""
+        dependencies.quote_plus_signs()  # again, as a plugin reload does
+        for cloud, space in ((False, "%20"), (True, "+")):
+            self.gs.rest_service.rest_client.cloud = cloud
+            self.gs.delete_feature_type("ws", "my store", "my%20roads")
+            self.assertIn(
+                f"/datastores/my{space}store/featuretypes/my{space}roads.json",
+                self.sent[-1],
+            )
 
 
 if __name__ == "__main__":

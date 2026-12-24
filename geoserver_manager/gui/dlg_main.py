@@ -789,6 +789,7 @@ class GeoServerMainDialog(
             self.gs = gs
             self.gs_restricted = restricted
             self.gs_cloud = version.startswith("GeoServer Cloud")
+            gs.rest_service.rest_client.cloud = self.gs_cloud  # quote_plus_signs()
             self.setWindowTitle(f"{__title__}: {urlparse(url).netloc or url}")
             if restricted:
                 status = self.tr("Connected as a non-administrator: {}").format(url)

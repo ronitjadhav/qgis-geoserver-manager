@@ -897,22 +897,39 @@ class TestLiveGeoServer(unittest.TestCase):
         self.dlg._reset_coverage_store(self.row("Coverage Stores", "dem"))
         self.assertEqual(len(self.said()), 1)
 
-    # -- Server --------------------------------------------------------------
+    def add_coverage_store(self, name):
+        store = {"name": name, "type": "GeoTIFF", "enabled": True, "url": DEM}
+        store["workspace"] = {"name": WS}
+        path = f"workspaces/{WS}/coveragestores.json"
+        self.rest("post", path, json={"coverageStore": store})
 
-    def test_65_a_plus_sign_deletes_its_own_store(self):
+    def test_65_edit_and_delete_a_store_with_a_space(self):
+        # GeoServer Cloud answers "%20" in a path with a 400 (3.0.2) or a 500.
+        path = f"workspaces/{WS}/coveragestores/my dem.json"
+        self.add_coverage_store("my dem")
+        with answering({"description": "edited live"}):
+            self.dlg._show_coverage_store_info(self.row("Coverage Stores", "my dem"))
+        self.assertEqual(len(self.said()), 1)
+        self.assertEqual(self.get(path)["coverageStore"]["description"], "edited live")
+        self.banners.clear()
+        self.dlg._delete_selected_coverage_stores(
+            [self.row("Coverage Stores", "my dem")]
+        )
+        self.assertEqual(len(self.said()), 1)
+        self.assertTrue(self.gone(path))
+
+    def test_66_a_plus_sign_deletes_its_own_store(self):
         # GeoServer reads "+" in a path as a space, so "a b" went instead.
+        if self.dlg.gs_cloud:
+            self.skipTest("GeoServer Cloud refuses a quoted sign in a path")
         for name in ("a b", "a+b"):
-            store = {"name": name, "type": "GeoTIFF", "enabled": True, "url": DEM}
-            store["workspace"] = {"name": WS}
-            self.rest(
-                "post",
-                f"workspaces/{WS}/coveragestores.json",
-                json={"coverageStore": store},
-            )
+            self.add_coverage_store(name)
         self.dlg._delete_selected_coverage_stores([self.row("Coverage Stores", "a+b")])
         self.assertEqual(len(self.said()), 1)
         self.assertFalse(self.gone(f"workspaces/{WS}/coveragestores/a%20b.json"))
         self.assertTrue(self.gone(f"workspaces/{WS}/coveragestores/a%2Bb.json"))
+
+    # -- Server --------------------------------------------------------------
 
     def test_70_edit_the_contact(self):
         before = self.get("settings/contact.json")["contact"]

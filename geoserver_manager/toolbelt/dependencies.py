@@ -13,6 +13,7 @@ files in extras/ and add them to sys.path at plugin startup.
 import importlib
 import logging
 import sys
+from functools import wraps
 
 # PyQGIS
 from qgis.core import Qgis
@@ -129,14 +130,22 @@ def quote_plus_signs():
     TODO(#1): its path builders take a name as it is (row 50), and GeoServer
     reads "+" in a path as a space. Deleting the coverage store "a+b" deleted
     "a b" (measured on 2.28.5). Other signs are quoted by `requests`, or
-    refused by `_addressable`.
+    refused by `_addressable`. GeoServer Cloud refuses every path with a "%"
+    (400 on 3.0.2, 500 on 2.28.6), so a space goes there as the "+" it reads.
     """
     from geoservercloud.services.restclient import RestClient
 
     def quoted(send):
-        return lambda client, path, *args, **kwargs: send(
-            client, path.replace("+", "%2B"), *args, **kwargs
-        )
+        send = getattr(send, "__wrapped__", send)  # a plugin reload runs this again
+
+        @wraps(send)
+        def send_quoted(client, path, *args, **kwargs):
+            path = path.replace("+", "%2B")
+            if getattr(client, "cloud", False):
+                path = path.replace("%20", "+").replace(" ", "+")
+            return send(client, path, *args, **kwargs)
+
+        return send_quoted
 
     for verb in ("get", "post", "put", "delete"):
         setattr(RestClient, verb, quoted(getattr(RestClient, verb)))
