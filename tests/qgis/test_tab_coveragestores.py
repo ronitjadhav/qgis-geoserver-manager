@@ -406,7 +406,10 @@ class TestStoreAndCoverageDetail(unittest.TestCase):
         dlg._raw_rest = lambda method, path, **kw: sent.append((method, path, kw))
         dlg._coverage_store_detail = lambda ws, name: dict(SFDEM_STORE)
         dlg._published_coverage_names = lambda ws, name: ["sfdem"]
-        dlg._warn_if_store_unreachable = lambda name, read: None
+        dlg.checked = []
+        dlg._warn_if_store_unreachable = lambda name, read, was=None: (
+            dlg.checked.append((name, was))
+        )
         dlg._load_coverage_stores = lambda: None
         dlg.show_success_message = lambda text: None
 
@@ -445,6 +448,11 @@ class TestStoreAndCoverageDetail(unittest.TestCase):
             kwargs["json"],
             {"coverageStore": {"enabled": False, "description": "Edited"}},
         )
+
+    def test_the_check_after_a_rename_knows_the_old_name(self):
+        # The warning about the old name closes only then.
+        dlg, _form, _sent = self.store_dialog(name="new")
+        self.assertEqual(dlg.checked, [("sf:new", "sf:sfdem")])
 
     def test_an_untouched_form_sends_nothing(self):
         _dlg, _form, sent = self.store_dialog()
@@ -1338,7 +1346,7 @@ class TestANewStoreIsChecked(unittest.TestCase):
         with patch.object(tab_coveragestores, "ResourceFormDialog", Filling):
             dlg._add_coverage_store()
         self.assertEqual(len(warnings), 1)
-        self.assertIn("cannot read it", warnings[0])
+        self.assertIn("'sf:dem_bad' was saved, but GeoServer cannot", warnings[0])
         self.assertIn("Show the log", warnings[0])
 
 

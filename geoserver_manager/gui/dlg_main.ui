@@ -12,7 +12,7 @@
     </property>
     <property name="minimumSize">
       <size>
-        <width>700</width>
+        <width>0</width>
         <height>450</height>
       </size>
     </property>
@@ -35,14 +35,6 @@
       <property name="spacing">
         <number>4</number>
       </property>
-      <!-- Message bar placeholder -->
-      <item>
-        <layout class="QVBoxLayout" name="message_bar_layout">
-          <property name="spacing">
-            <number>0</number>
-          </property>
-        </layout>
-      </item>
       <!-- Main content: nav tabs + results -->
       <item>
         <widget class="QSplitter" name="splitter">
@@ -87,6 +79,7 @@
              font-size: 13px;
            }
            QListWidget::item {
+             border: none;
              padding: 10px 12px;
            }
            QListWidget::item:selected {
@@ -208,10 +201,21 @@
                   <property name="editTriggers">
                     <set>QAbstractItemView::NoEditTriggers</set>
                   </property>
+                  <property name="verticalScrollMode">
+                    <enum>QAbstractItemView::ScrollPerPixel</enum>
+                  </property>
                   <property name="horizontalScrollMode">
                     <enum>QAbstractItemView::ScrollPerPixel</enum>
                   </property>
                 </widget>
+              </item>
+              <!-- Message bar placeholder: under the table, so that no row moves -->
+              <item>
+                <layout class="QVBoxLayout" name="message_bar_layout">
+                  <property name="spacing">
+                    <number>0</number>
+                  </property>
+                </layout>
               </item>
               <!-- Pagination bar -->
               <item>
@@ -296,6 +300,12 @@
                   </item>
                   <item>
                     <widget class="QLabel" name="lbl_page_info">
+                      <property name="minimumSize">
+                        <size>
+                          <width>1</width>
+                          <height>0</height>
+                        </size>
+                      </property>
                       <property name="text">
                         <string>Results 0 to 0 (out of 0 items)</string>
                       </property>
@@ -359,6 +369,12 @@
           </item>
           <item>
             <widget class="QLabel" name="lbl_status">
+              <property name="minimumSize">
+                <size>
+                  <width>1</width>
+                  <height>0</height>
+                </size>
+              </property>
               <property name="text">
                 <string>Disconnected</string>
               </property>

@@ -1316,16 +1316,121 @@ class TestBannersShowTheirTextAsWritten(unittest.TestCase):
 
     def test_errors_and_warnings_are_sticky_success_fades(self):
         """An error explains what to do; it must not vanish before it is read."""
-        durations = {}
-        self.dlg.message_bar.pushMessage = lambda title, text, level, duration: (
-            durations.__setitem__(title, duration)
-        )
         self.dlg.show_error_message("x")
         self.dlg.show_warning_message("y")
         self.dlg.show_success_message("z")
+        durations = {
+            item.title(): item.duration() for item in self.dlg.message_bar.items()
+        }
         self.assertEqual(durations["Error"], 0)
         self.assertEqual(durations["Warning"], 0)
         self.assertEqual(durations["Success"], 5)
+
+
+class TestTheMessageBar(unittest.TestCase):
+    def setUp(self):
+        self.dlg = SyncDialog()
+        self.dlg._setup_table(["Name", "Workspace"])
+        self.dlg._populate_rows([[f"ds{i:02d}", "topp"] for i in range(20)])
+        self.dlg.resize(900, 600)
+        self.dlg.show()
+        self.addCleanup(self.dlg.close)
+        QApplication.processEvents()
+        self.bar = self.dlg.message_bar
+
+    def test_a_message_moves_no_row(self):
+        """Every row moved down by one and a half rows, and back up when a
+        success faded: a click at that moment hit another row."""
+        table = self.dlg.resultsTable
+
+        def place():
+            QApplication.processEvents()
+            row = table.visualItemRect(table.item(19, 0)).topLeft()
+            return table.viewport().mapTo(self.dlg, row)
+
+        for end in (False, True):
+            with self.subTest(scrolled_to_the_end=end):
+                bar = table.verticalScrollBar()
+                bar.setValue(bar.maximum() if end else 0)
+                before = place()
+                self.dlg.show_success_message("Layer added.")
+                self.assertEqual(place(), before)
+                self.bar.clearWidgets()
+                self.assertEqual(place(), before)
+
+    def test_a_repeated_message_is_shown_once(self):
+        """Each Refresh repeats the warning about what it could not list."""
+        for _ in range(3):
+            self.dlg.show_warning_message("1 item could not be listed: a:b.")
+        self.dlg.show_error_message("1 item could not be listed: a:b.")
+        self.assertEqual(len(self.bar.items()), 2)
+
+    def test_a_message_shows_all_its_lines(self):
+        """QGIS shows 1.75 lines, and a refused delete has its reason on the
+        second one."""
+        reason = "a:b: HTTP 403: a layer group uses it, remove it there first. " * 2
+        self.dlg.show_error_message(f"These failed:\n{reason}")
+        for width in (900, 1300):
+            with self.subTest(width=width):
+                self.dlg.resize(width, 600)
+                QApplication.processEvents()
+                box = self.bar.currentItem().findChild(QTextEdit)
+                self.assertGreaterEqual(box.height(), box.document().size().height())
+        self.dlg.show_error_message("x " * 1500)
+        QApplication.processEvents()
+        box = self.bar.currentItem().findChild(QTextEdit)
+        self.assertLessEqual(box.height(), 6 * box.fontMetrics().lineSpacing())
+
+    def test_a_problem_that_is_solved_does_not_come_back(self):
+        """An error stays until closed. So the success of the next try stood
+        behind it, and it came back under a green "Connected"."""
+
+        def unreachable():
+            raise RuntimeError("HTTP 500: no route to host")
+
+        self.dlg.show_error_message("Another one")
+        self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("sf:pg", unreachable)
+        self.assertEqual(len(self.bar.items()), 3)
+        self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
+        texts = [item.text() for item in self.bar.items()]
+        self.assertEqual(len(texts), 2, texts)
+        self.assertFalse(any("'topp:pg'" in text for text in texts), texts)
+        self.dlg._warn_if_store_unreachable("sf:new", lambda: None, was="sf:pg")
+        self.assertEqual(len(self.bar.items()), 1)  # renamed, and it works
+
+        self.dlg.plg_settings = FakePrefs(url="http://127.0.0.1:1/geoserver")
+        self.dlg._probe = lambda gs, url: ("Server unreachable", "Nothing answers.")
+        self.dlg.refresh_ui()
+        self.dlg.refresh_ui()
+        texts = [item.text() for item in self.bar.items()]
+        self.assertEqual(texts.count("Nothing answers."), 1, texts)
+        during = []
+        self.dlg._probe = lambda gs, url: during.extend(self.bar.items())
+        self.dlg._fetch_version_label = lambda gs: "GeoServer 2.28.5"
+        self.dlg._restricted = lambda gs: False
+        self.dlg._on_nav_changed = lambda index: None
+        self.dlg.refresh_ui()
+        self.assertEqual(len(during), 2)  # a try can be cancelled: it stays till then
+        texts = [item.text() for item in self.bar.items()]
+        self.assertNotIn("Nothing answers.", texts)
+        self.assertIn("Another one", texts)
+
+    def test_a_warning_about_a_store_stays_while_nothing_new_is_known(self):
+        def unreachable():
+            raise RuntimeError("HTTP 500: no route to host")
+
+        def cancelled():
+            raise Abandoned
+
+        self.dlg.gs_connection = ("https://a.example.org/geoserver",)
+        self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("topp:pg", cancelled)
+        self.assertEqual(len(self.bar.items()), 1)
+        # The same name on another server is another store.
+        self.dlg.gs_connection = ("https://b.example.org/geoserver",)
+        self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
+        self.assertEqual(len(self.bar.items()), 1)
 
 
 class TestPartlySaved(unittest.TestCase):

@@ -10,16 +10,24 @@ Usage from the repo root folder:
     QT_QPA_PLATFORM=offscreen python -m unittest tests.qgis.test_layer_tree
 """
 
+import time
 from unittest.mock import patch
 
 from qgis.core import Qgis, QgsLayerTreeModel, QgsProject, QgsVectorLayer
 from qgis.gui import QgsLayerTreeView
 from qgis.PyQt.QtCore import QCoreApplication, QEvent, QSize
 from qgis.PyQt.QtGui import QColor, QIcon, QPalette
-from qgis.PyQt.QtWidgets import QApplication, QDialog, QMainWindow, QMenu
+from qgis.PyQt.QtWidgets import (
+    QApplication,
+    QDialog,
+    QMainWindow,
+    QMenu,
+    QMessageBox,
+    QProgressDialog,
+)
 from qgis.testing import start_app, unittest
 
-from geoserver_manager.gui import layer_tree
+from geoserver_manager.gui import dlg_main, layer_tree
 from geoserver_manager.gui.layer_tree import LayerTreeMenu
 from geoserver_manager.plugin_main import GeoServerManagerPlugin
 from tests.qgis.sync_dialog import SyncDialog
@@ -530,6 +538,30 @@ class TestPush(MenuCase):
             ],
         )
 
+    def test_its_boxes_belong_to_the_window_of_qgis(self):
+        """Over the GeoServer window, minimised, nobody saw the question, and
+        QGIS waited for the answer."""
+        del self.dlg._push_qgis_style  # the dialog's own, from here on
+        self.dlg._resource_exists = lambda *args: time.sleep(0.1) or True
+        parents = []
+
+        def waiting_box(*args):
+            parents.append(args[-1])
+            return QProgressDialog(*args)
+
+        def question(parent, *_text_and_buttons):
+            parents.append(parent)
+            return QMessageBox.StandardButton.No
+
+        with (
+            patch.object(dlg_main, "_WAIT_BEFORE_BOX", 0.01),
+            patch.object(dlg_main, "QProgressDialog", waiting_box),
+            patch.object(QMessageBox, "question", question),
+        ):
+            self.push()
+        self.assertEqual(parents, [self.iface.window, self.iface.window])
+        self.assertIsNone(self.dlg.box_parent)
+
     def test_a_name_that_changes_the_address_is_refused(self):
         # layers/topp:a#b.json once went out as layers/topp:a.
         self.dlg.gs.layers = ["topp:a#b"]
@@ -762,14 +794,8 @@ class TestPluginWiring(unittest.TestCase):
             def isVisible(self):  # noqa: N802
                 return True
 
-            def show(self):
-                calls.append("show")
-
-            def raise_(self):
-                calls.append("raise")
-
-            def activateWindow(self):  # noqa: N802
-                calls.append("activate")
+            def bring_forward(self):
+                calls.append("forward")
 
             def refresh_ui(self, show_message=False):
                 calls.append("refresh")
@@ -802,7 +828,7 @@ class TestPluginWiring(unittest.TestCase):
         """It used to reconnect and reload the open tab on every click."""
         plugin, calls = self.open_dialog(self.SAVED)
         plugin.run()
-        self.assertEqual(calls, ["raise", "activate"])
+        self.assertEqual(calls, ["forward"])
 
     def test_a_click_after_the_settings_changed_reconnects(self):
         # Only raised, the dialog kept the old server while Add to QGIS, the
@@ -815,7 +841,7 @@ class TestPluginWiring(unittest.TestCase):
             with self.subTest(saved=saved):
                 plugin, calls = self.open_dialog(saved)
                 plugin.run()
-                self.assertEqual(calls, ["show", "raise", "activate", "refresh"])
+                self.assertEqual(calls, ["forward", "refresh"])
 
     def test_settings_saved_in_qgis_options_reach_the_open_dialog(self):
         plugin, calls = self.open_dialog(self.SAVED)

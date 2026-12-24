@@ -487,9 +487,7 @@ class LayerTreeMenu:
         dlg = self._connected_dialog()
         if dlg is None:
             return self._say_not_connected()
-        dlg.show()
-        dlg.raise_()
-        dlg.activateWindow()
+        dlg.bring_forward()
         loaders = [loader for _label, _icon, loader in dlg.TABS]
         dlg.navList.setCurrentRow(loaders.index("_load_layers"))
         if more:
@@ -513,6 +511,7 @@ class LayerTreeMenu:
         hidden behind QGIS right now.
         """
         QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        dlg.box_parent = self.iface.mainWindow()  # `dlg` can be minimised
         try:
             return True, fn()
         except Abandoned as abandoned:
@@ -535,6 +534,7 @@ class LayerTreeMenu:
             )
             return False, None
         finally:
+            dlg.box_parent = None
             QApplication.restoreOverrideCursor()
 
     def _say(self, text, level):
