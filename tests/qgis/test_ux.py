@@ -672,6 +672,86 @@ class TestSortableColumns(unittest.TestCase):
         self.assertEqual(self.dlg._current_page, 0)
 
 
+class TestTheListKeepsItsPlace(unittest.TestCase):
+    """A save, a delete, F5 and an upload load the same list again. Each went
+    back to page 1, and all but the first two emptied the search."""
+
+    def setUp(self):
+        self.dlg = SyncDialog()
+        self.dlg.gs = object()
+        self.dlg.gs_connection = ("http://one/geoserver", True, "admin", "x")
+        self.rows = [[f"road{n:02}", "topp"] for n in range(50)]
+        for _label, _icon, loader in self.dlg.TABS:
+            setattr(self.dlg, loader, self.load)
+        self.dlg.navList.setCurrentRow(0)
+        self.dlg._reload_current_tab()
+
+    def load(self):
+        self.dlg._setup_table(["Name", "Workspace"])
+        self.dlg._populate_rows([list(row) for row in self.rows])
+
+    def go_to_page_2(self, search="road"):
+        self.dlg.searchBox.setText(search)
+        self.dlg._apply_filter()
+        self.dlg._page_next()
+        self.dlg.resultsTable.selectRow(3)
+
+    def place(self):
+        selected = [row[0] for row in self.dlg._get_selected_rows()]
+        return self.dlg.searchBox.text(), self.dlg._current_page, selected
+
+    def test_the_same_list_again(self):
+        self.go_to_page_2()
+        self.load()  # after a save
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+        self.dlg._reload_current_tab()  # F5, an upload, a pushed style
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+
+    def test_the_row_is_found_by_name_and_the_page_exists(self):
+        self.go_to_page_2()
+        del self.rows[0]  # deleted by someone else: road24 is in its place now
+        self.load()
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+        del self.rows[22]
+        self.load()
+        self.assertEqual(self.place(), ("road", 1, []))
+        del self.rows[5:]
+        self.load()
+        self.assertEqual(self.place(), ("road", 0, []))
+
+    def test_a_save_that_changes_the_second_column_keeps_the_row(self):
+        """The default mark of a workspace, the summary of a server setting."""
+        self.rows = [["topp", "No"], ["sf", "Yes"]]
+        self.load()
+        self.dlg.resultsTable.selectRow(0)
+        self.rows = [["topp", "Yes"], ["sf", "No"]]
+        self.load()
+        self.assertEqual(self.place()[2], ["topp"])
+
+    def test_the_same_name_in_another_workspace_is_another_row(self):
+        """Deleted in one, it must not be selected in the other for a Del key."""
+        self.dlg._extra_click_callbacks = {"Workspace": print}
+        self.rows = [["roads", "topp"], ["roads", "sf"]]
+        self.load()
+        self.dlg.resultsTable.selectRow(0)
+        del self.rows[0]
+        self.load()
+        self.assertEqual(self.place()[2], [])
+
+    def test_another_tab_server_or_account_starts_anew(self):
+        self.go_to_page_2()
+        self.dlg.navList.setCurrentRow(1)
+        self.assertEqual(self.place(), ("", 0, []))
+        for connection in (
+            ("http://two/geoserver", True, "admin", "x"),
+            ("http://two/geoserver", True, "guest", "x"),
+        ):
+            self.go_to_page_2()
+            self.dlg.gs_connection = connection  # as _build_client sets it
+            self.dlg._reload_current_tab()
+            self.assertEqual(self.place(), ("", 0, []), connection)
+
+
 class TestNavTooltips(unittest.TestCase):
     def test_every_tab_explains_itself_on_hover(self):
         dlg = SyncDialog()

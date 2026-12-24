@@ -111,6 +111,19 @@ class TestRowActions(unittest.TestCase):
         self.assertEqual(self.called, [("add-to-qgis", ["roads"])])
         self.assertTrue(self.dialog.isVisible())
 
+    def test_tab_leaves_the_table_for_the_buttons_of_its_rows(self):
+        # It went from cell to cell and back to the top: no key reached them.
+        self.dialog.show()
+        QApplication.setActiveWindow(self.dialog)
+        self.dialog.resultsTable.setFocus()
+        self.dialog.resultsTable.selectRow(1)
+        for _press in range(20):
+            QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
+            if QApplication.focusWidget() in self.widget().findChildren(QPushButton):
+                break
+        QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+        self.assertEqual(self.called, [("add-to-qgis", ["roads"])])
+
     def test_keyboard_opens_menu_and_escape_only_dismisses_the_menu(self):
         self.dialog.show()
         QApplication.setActiveWindow(self.dialog)

@@ -1702,6 +1702,11 @@
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../gui/dlg_main.py" line="1038" />
+        <source>The list did not load. Press Refresh (F5).</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../gui/dlg_main.py" line="1116" />
         <source>Loading cancelled. Refresh to try again.</source>
         <translation type="unfinished" />
@@ -1860,6 +1865,14 @@
         <translation type="unfinished" />
     </message>
     <message numerus="yes">
+        <location filename="../../gui/dlg_main.py" line="1636" />
+        <source>Results {} to {} (out of %n item(s) so far)</source>
+        <translation>
+            <numerusform>Results {} to {} (out of %n item so far)</numerusform>
+            <numerusform>Results {} to {} (out of %n items so far)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <location filename="../../gui/dlg_main.py" line="1619" />
         <source>Results {} to {} (out of %n item(s))</source>
         <translation>
@@ -1870,6 +1883,11 @@
     <message>
         <location filename="../../gui/dlg_main.py" line="1626" />
         <source>Not connected. Press Refresh (F5), or open Settings.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="1653" />
+        <source>No name matches. Enter searches every column.</source>
         <translation type="unfinished" />
     </message>
     <message>

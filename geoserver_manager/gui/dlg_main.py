@@ -79,9 +79,6 @@ _MAX_PARALLEL_REQUESTS = 8
 # Shared by every fan-out: each page flip added eight to those still running.
 _REQUEST_SLOTS = threading.BoundedSemaphore(_MAX_PARALLEL_REQUESTS)
 _UNSAFE_IN_NAMES = "/?#%\\"
-# A cell longer than this gets its whole text as a tooltip: columns share the
-# width, so a list of gridsets or a long title is cut short on screen.
-_ELIDED_AFTER = 24
 
 # A read that answers within this many seconds never shows the waiting box, so
 # a healthy server looks exactly as it did when reads ran inline.
@@ -325,6 +322,10 @@ class GeoServerMainDialog(
         self._detail_columns = ()  # the columns _row_detail fills
         self._cell_display = {}  # column -> label for a value (see _setup_table)
         self._table_generation = 0  # bumped per table: a late fill is dropped
+        self._place = None  # (tab, connection) of the search, the page and the row
+        self._chosen = None  # (name, workspace) of the row that was selected
+        self._found = None, ()  # the last search, and the rows it found
+        self._why_empty = None  # what a load that failed or was cancelled left
         # A running batch of deletes: its own slot, so a tab switch or F5 (which
         # supersede `_task`) cannot stop it half way without a word.
         self._delete = None
@@ -420,6 +421,8 @@ class GeoServerMainDialog(
                 if self._search_timer.isActive():
                     # Its re-render would drop the row selected below.
                     self._search_timer.stop()
+                    self._apply_filter()
+                if not self._filtered_rows and self._complete_rows(self._all_rows):
                     self._apply_filter()
                 if self.resultsTable.rowCount():
                     self.resultsTable.setFocus()
@@ -1031,6 +1034,12 @@ class GeoServerMainDialog(
             elif error is not None:
                 self._report_failure(failure_message, error)
                 outcome = "failed"
+                if slot == "_task" and self.gs is not None:
+                    # Not "Nothing here yet": the server may hold plenty.
+                    self._why_empty = self.tr(
+                        "The list did not load. Press Refresh (F5)."
+                    )
+                    self.lbl_page_info.setText(self._why_empty)
             elif ok or completed:
                 on_success(result)
                 outcome = "done"
@@ -1112,9 +1121,8 @@ class GeoServerMainDialog(
         """The table stays as the cancelled load left it: say why it is empty."""
         self._set_loading(self._loading())
         if not self._loading() and not self._all_rows:
-            self.lbl_page_info.setText(
-                self.tr("Loading cancelled. Refresh to try again.")
-            )
+            self._why_empty = self.tr("Loading cancelled. Refresh to try again.")
+            self.lbl_page_info.setText(self._why_empty)
         self.show_warning_message(self.tr("Loading cancelled."))
 
     def _loading(self):
@@ -1278,9 +1286,7 @@ class GeoServerMainDialog(
         self._delete_selected_callback = None
         self._row_actions = []
         self._extra_click_callbacks = {}
-        self._all_rows = []
-        self._filtered_rows = []
-        self._current_page = 0
+        self._forget_rows()
         self.resultsTable.clearContents()
         self.resultsTable.setRowCount(0)
         self.lbl_page_number.setText("1")
@@ -1293,6 +1299,15 @@ class GeoServerMainDialog(
         ):
             button.setEnabled(False)
 
+    def _forget_rows(self):
+        """Empty the row cache, keeping the name of the one selected row."""
+        if self._all_rows:
+            selected = self._get_selected_rows()
+            self._chosen = selected[0][:2] if len(selected) == 1 else None
+        self._all_rows = []
+        self._filtered_rows = []
+        self._why_empty = None
+
     def _on_nav_changed(self, index):
         """Load data for the selected navigation tab."""
         if index < 0:
@@ -1302,9 +1317,14 @@ class GeoServerMainDialog(
             # looking like an empty server.
             self.lbl_page_info.setText(self._empty_state_text())
             return
-        self.searchBox.clear()
-        self._search_timer.stop()  # clear() may have armed it
         self._reset_table_state()
+        place = (index, self.gs_connection)
+        if place != self._place:
+            # Another list. The same one again (a save, F5, an upload) keeps its
+            # search, its page and its row.
+            self._place, self._current_page, self._chosen = place, 0, None
+            self.searchBox.clear()
+            self._search_timer.stop()  # clear() may have armed it
         getattr(self, self.TABS[index][2])()
 
     # -- Reusable table helpers --------------------------------------------
@@ -1384,9 +1404,7 @@ class GeoServerMainDialog(
         # Loaders call this before fetching, so drop the previous rows here too:
         # a fetch that raises must not leave them to be repainted under the new
         # headers (see _reset_table_state).
-        self._all_rows = []
-        self._filtered_rows = []
-        self._current_page = 0
+        self._forget_rows()
         self.resultsTable.clear()
         self.resultsTable.setColumnCount(len(columns))
         self.resultsTable.setHorizontalHeaderLabels(columns)
@@ -1436,28 +1454,40 @@ class GeoServerMainDialog(
         return selected
 
     def _populate_rows(self, rows):
-        """Store all rows and show the first page."""
+        """Store all rows and show the page and the row that were on screen."""
         self._all_rows = rows
-        self._current_page = 0
-        self._apply_filter()
+        self._apply_filter(self._current_page)
+        start = self._current_page * self._page_size
+        page = self._filtered_rows[start : start + self._page_size]
+        # A second column that is not the workspace changes with a save.
+        key = 2 if self._cell_click_callback(1) else 1
+        chosen = (self._chosen or ())[:key]
+        found = [index for index, row in enumerate(page) if row[:key] == chosen]
+        if len(found) == 1:
+            self.resultsTable.selectRow(found[0])
 
-    def _apply_filter(self):
-        """Filter _all_rows by the current search text, then show page."""
-        search = self.searchBox.text().lower()
-        if search:
+    def _apply_filter(self, page=0):
+        """Filter _all_rows by the current search text, then show a page."""
+        words = self.searchBox.text().lower().split()
+        search = (self._place, words)
+        before = self._found[1] if self._found[0] == search else ()
+
+        def matches(row):
+            if self._pending(row) and tuple(row[:2]) in before:
+                return True  # loaded again: the column that matched is empty
             # What the cell shows, and what it holds: "raster" finds a
-            # "RASTER" layer shown as "Raster", as it did before.
-            self._filtered_rows = [
-                row
-                for row in self._all_rows
-                if any(
-                    search in text.lower()
-                    for column, value in enumerate(row)
-                    for text in (str(value), self._cell_label(column, value))
-                )
-            ]
-        else:
-            self._filtered_rows = list(self._all_rows)
+            # "RASTER" layer shown as "Raster". And the full name, "topp:states".
+            texts = [":".join(map(str, row[1::-1]))]
+            for column, value in enumerate(row):
+                texts += (str(value), self._cell_label(column, value))
+            text = "\n".join(texts).lower()
+            return all(word in text for word in words)
+
+        self._filtered_rows = [
+            row for row in self._all_rows if not words or matches(row)
+        ]
+        if self._all_rows:
+            self._found = search, {tuple(row[:2]) for row in self._filtered_rows}
         if (
             self._sort is not None
             and self._sort[0] in self._detail_columns
@@ -1478,7 +1508,7 @@ class GeoServerMainDialog(
 
             self._filtered_rows.sort(key=sort_key, reverse=descending)
         self._show_sort_indicator()
-        self._current_page = 0
+        self._current_page = min(page, self._total_pages - 1)
         self._show_page()
 
     def _on_header_clicked(self, column):
@@ -1547,6 +1577,7 @@ class GeoServerMainDialog(
             for col, val in enumerate(values):
                 text = self._cell_label(col, val)
                 item = QTableWidgetItem(text)
+                item.setToolTip(text)  # a narrow column cuts it: "EPSG:4326, EPSG:…"
                 # "(global)" in a Workspace column has nowhere to go, so it is
                 # not drawn as a link (the click skips it too).
                 is_link = self._cell_click_callback(col) is not None and (
@@ -1560,16 +1591,13 @@ class GeoServerMainDialog(
                     font = item.font()
                     font.setUnderline(True)
                     item.setFont(font)
-                    item.setToolTip(
+                    hint = (
                         # Enter opens the row's own resource, not a workspace.
                         self.tr("Click to open (or select and press Enter)")
                         if col == 0
                         else self.tr("Click to open")
                     )
-                elif len(text) > _ELIDED_AFTER:
-                    # A narrow column cuts it ("EPSG:4326, EPSG:…"): the whole
-                    # value on hover.
-                    item.setToolTip(text)
+                    item.setToolTip(f"{text}\n{hint}")
                 self.resultsTable.setItem(row_idx, col, item)
             if self._row_actions:
                 self.resultsTable.setCellWidget(
@@ -1616,14 +1644,29 @@ class GeoServerMainDialog(
         if total == 0:
             return self._empty_state_text()
         start = self._current_page * self._page_size
-        return self.tr("Results {} to {} (out of %n item(s))", None, total).format(
-            start + 1, min(start + self._page_size, total)
+        shown = (
+            self.tr("Results {} to {} (out of %n item(s) so far)", None, total)
+            if self._searched_in_part()
+            else self.tr("Results {} to {} (out of %n item(s))", None, total)
+        )
+        return shown.format(start + 1, min(start + self._page_size, total))
+
+    def _searched_in_part(self):
+        """Whether the search has rows whose details are not there."""
+        return bool(self.searchBox.text().strip()) and any(
+            map(self._unread, self._all_rows)
         )
 
     def _empty_state_text(self):
         """What an empty table should say: why it is empty, and what helps."""
         if self.gs is None:
             return self.tr("Not connected. Press Refresh (F5), or open Settings.")
+        if self._task is not None:
+            return self.tr("Loading…")
+        if self._why_empty and not self._all_rows:
+            return self._why_empty
+        if self._searched_in_part():
+            return self.tr("No name matches. Enter searches every column.")
         search = self.searchBox.text().strip()
         if search and self._all_rows:
             return self.tr("Nothing matches '{}'. Esc clears the filter.").format(
@@ -1649,6 +1692,10 @@ class GeoServerMainDialog(
 
     def _on_cell_clicked(self, row, col):
         """Open the resource behind a link cell; other cells just select."""
+        if QApplication.keyboardModifiers() & (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        ):
+            return  # one more row for the selection
         callback = self._cell_click_callback(col)
         if callback is None or not self._require_connection():
             return
@@ -1872,6 +1919,11 @@ class GeoServerMainDialog(
             for column in self._detail_columns
         )
 
+    def _unread(self, row):
+        """True while a row is pending, and if it could not be read: all dashes."""
+        cells = {row[column] for column in self._detail_columns if column < len(row)}
+        return self._pending(row) or cells == {"-"}
+
     def _apply_details(self, rows, results):
         """Write fetched cells into the rows, in place. Returns the failures.
 
@@ -1892,7 +1944,8 @@ class GeoServerMainDialog(
         return failures
 
     def _repaint_details(self):
-        """Refresh the visible detail cells, keeping the selection."""
+        """Refresh the visible detail cells and the line under them, keeping the
+        selection."""
         start = self._current_page * self._page_size
         for index in range(self.resultsTable.rowCount()):
             if start + index >= len(self._filtered_rows):
@@ -1903,9 +1956,8 @@ class GeoServerMainDialog(
                 if item is not None and column < len(row):
                     text = self._cell_label(column, row[column])
                     item.setText(text)
-                    # As _show_page does: a gridset list cut by its column
-                    # had no hover text when it landed here.
-                    item.setToolTip(text if len(text) > _ELIDED_AFTER else "")
+                    item.setToolTip(text)  # as _show_page does
+        self.lbl_page_info.setText(self._page_info_text())
 
     def _fill_details(self, rows):
         """Fetch the pending detail cells of these rows in the background.
@@ -1943,12 +1995,12 @@ class GeoServerMainDialog(
         )
 
     def _complete_rows(self, rows):
-        """Fetch the pending cells of these rows now, waiting. False on failure.
+        """Fetch the missing cells of these rows now, waiting. False on failure.
 
         What a row action or a sort on a detail column needs: the
         row's full values, not the marker.
         """
-        todo = [row for row in rows if self._pending(row)]
+        todo = [row for row in rows if self._unread(row)]
         if not todo or self._row_detail is None:
             return True
         if not self._require_connection():

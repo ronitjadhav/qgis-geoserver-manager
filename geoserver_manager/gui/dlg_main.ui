@@ -208,6 +208,10 @@
                   <property name="editTriggers">
                     <set>QAbstractItemView::NoEditTriggers</set>
                   </property>
+                  <!-- Tab leaves the table for the buttons of its rows. -->
+                  <property name="tabKeyNavigation">
+                    <bool>false</bool>
+                  </property>
                   <property name="horizontalScrollMode">
                     <enum>QAbstractItemView::ScrollPerPixel</enum>
                   </property>

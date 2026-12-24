@@ -1702,6 +1702,11 @@
         <translation>Wird hochgeladen…</translation>
     </message>
     <message>
+        <location filename="../../gui/dlg_main.py" line="1038" />
+        <source>The list did not load. Press Refresh (F5).</source>
+        <translation>Die Liste wurde nicht geladen. Klicken Sie auf „Aktualisieren“ (F5).</translation>
+    </message>
+    <message>
         <location filename="../../gui/dlg_main.py" line="1116" />
         <source>Loading cancelled. Refresh to try again.</source>
         <translation>Laden abgebrochen. Aktualisieren Sie, um es erneut zu versuchen.</translation>
@@ -1860,6 +1865,14 @@
         <translation>Zum Öffnen klicken</translation>
     </message>
     <message numerus="yes">
+        <location filename="../../gui/dlg_main.py" line="1636" />
+        <source>Results {} to {} (out of %n item(s) so far)</source>
+        <translation>
+            <numerusform>Ergebnisse {} bis {} (von bisher %n Eintrag)</numerusform>
+            <numerusform>Ergebnisse {} bis {} (von bisher %n Einträgen)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <location filename="../../gui/dlg_main.py" line="1619" />
         <source>Results {} to {} (out of %n item(s))</source>
         <translation>
@@ -1871,6 +1884,11 @@
         <location filename="../../gui/dlg_main.py" line="1626" />
         <source>Not connected. Press Refresh (F5), or open Settings.</source>
         <translation>Nicht verbunden. Klicken Sie auf „Aktualisieren“ (F5), oder öffnen Sie die Einstellungen.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="1653" />
+        <source>No name matches. Enter searches every column.</source>
+        <translation>Kein Name passt. Eingabetaste durchsucht alle Spalten.</translation>
     </message>
     <message>
         <location filename="../../gui/dlg_main.py" line="1629" />
