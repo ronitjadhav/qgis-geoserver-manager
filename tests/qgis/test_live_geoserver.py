@@ -783,7 +783,7 @@ class TestLiveGeoServer(unittest.TestCase):
             lambda form: {
                 "filters": form.get_values()["filters"].replace("[a-z", "[a-z]+'")
             },
-            refused="character class",
+            refused="HTTP 500",  # GeoServer Cloud 2.28.6 gives no reason with it
         ):
             self.dlg._show_gwc_layer_info(self.row("Tile Cache", LAYER))
         self.assertEqual(len(self.said()), 1)
