@@ -828,6 +828,28 @@ class TestFormLifetime(unittest.TestCase):
     is back in the event loop: after the caller's waits and questions.
     """
 
+    def test_a_form_collected_in_a_worker_thread_hears_no_more_of_the_project(self):
+        """The suite's own bootstrap frees it: this ended the process."""
+        import gc
+        from threading import Thread
+
+        heard = []
+
+        def forget_a_form():
+            form = ResourceFormDialog(
+                title="t", fields=[{"key": "layer", "label": "L", "type": "layer"}]
+            )
+            form.get_widget("layer").layerChanged.connect(lambda _: heard.append(form))
+
+        forget_a_form()
+        worker = Thread(target=gc.collect)
+        worker.start()
+        worker.join()
+        project = QgsProject.instance()
+        project.addMapLayer(QgsVectorLayer("Point", "towns", "memory"))
+        project.removeAllMapLayers()
+        self.assertEqual(heard, [])
+
     def test_values_are_readable_after_exec_and_the_form_is_freed_later(self):
         from qgis.PyQt import sip
         from qgis.PyQt.QtCore import QEventLoop, QTimer
