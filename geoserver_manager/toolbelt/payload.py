@@ -147,10 +147,11 @@ def view_geometries(view):
 
 def view_form_values(view):
     """A SQL view as the form shows it: its first geometry column. GeoServer
-    adds a newline to the SQL and writes a numeric default as a number."""
+    adds a newline to the SQL and writes a numeric default as a number. Its
+    web interface stores Windows line ends, which an editor keeps."""
     geometry = (view_geometries(view) or [{}])[0]
     return {
-        "sql": str(view.get("sql") or "").strip(),
+        "sql": str(view.get("sql") or "").replace("\r\n", "\n").strip(),
         "geometry_column": str(geometry.get("name") or ""),
         "geometry_type": str(geometry.get("type") or "Geometry"),
         "key_columns": [str(key) for key in as_list(view.get("keyColumn"))],

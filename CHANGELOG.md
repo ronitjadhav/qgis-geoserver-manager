@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** Every save of a SQL view's layer wrote its query again when the
+  query had Windows line ends, as GeoServer's web interface stores it. That
+  removed a change that someone else made to the query in between.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

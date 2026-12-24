@@ -2930,6 +2930,22 @@ class TestSqlView(unittest.TestCase):
         form.set_values({"sql": "SELECT id, geom FROM t2"})
         self.assertTrue(self.dlg._view_changed(values, form.get_values()))
 
+    def test_windows_line_ends_in_the_query_are_no_change(self):
+        """GeoServer's web interface stores them. The editor kept them, so an
+        untouched Save wrote the query again, over anyone else's change."""
+        _caching, entry = STORED["metadata"]["entry"]
+        table = dict(entry["virtualTable"], sql="SELECT id, geom\r\nFROM t\r\n")
+        stored = dict(STORED, metadata={"entry": dict(entry, virtualTable=table)})
+        self.record([stored, stored])
+
+        class Untouched(ResourceFormDialog):
+            def exec(inner):
+                return QDialog.DialogCode.Accepted
+
+        with patch.object(tab_layers, "ResourceFormDialog", Untouched):
+            self.dlg._show_layer_info(["by_kind", "topp", "VECTOR", "pg"])
+        self.assertEqual({method for method, _, _ in self.sent}, {"get"})
+
     def test_a_new_sql_keeps_the_other_metadata(self):
         # A metadata PUT replaces the whole map (measured on 2.28.5).
         self.record([STORED, STORED])
