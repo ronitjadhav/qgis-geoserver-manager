@@ -25,7 +25,6 @@ from geoserver_manager.toolbelt.rest import ows_exception, summarise_body
 from geoserver_manager.toolbelt.sld import (
     SLD_1_0,
     apply_sld_to_layer,
-    has_raster_symbolizer,
     icon_package,
     icons_for_qgis,
     layer_to_sld,
@@ -233,13 +232,17 @@ class StyleTabMixin:
             and filename
         ):
             return None
+        return self._style_file_path(workspace_name, filename)
+
+    def _style_file_path(self, workspace_name, filename):
+        """The resource path of a file in the folder of the styles."""
         folder = (
             f"workspaces/{quote(workspace_name, safe='')}/styles"
             if workspace_name
             else "styles"
         )
         base = self.gs.rest_service.rest_endpoints.base_url
-        return f"{base}/resource/{folder}/{quote(filename, safe='')}"
+        return f"{base}/resource/{folder}/{quote(filename)}"
 
     def _sld_of(self, name, workspace_name):
         """A style's SLD, what QGIS reads, its icons as URLs. Runs in a worker.
@@ -517,9 +520,8 @@ class StyleTabMixin:
                 parent=self,
                 validate=self._form_check(check),
             )
-            self._load_legend(
-                dlg, name, workspace_name, body if style_format == "sld" else None
-            )
+            own = (definition.get("legend") or {}).get("onlineResource")
+            self._load_legend(dlg, name, workspace_name, own)
             if not editable:
                 dlg.hide_save_button()
             if dlg.exec() != QDialog.DialogCode.Accepted:
@@ -621,49 +623,30 @@ class StyleTabMixin:
 
     # -- Legend ----------------------------------------------------------------
 
-    def _legend_layer(self, workspace_name, raster=False):
-        """A layer of the style's kind to draw the legend with, or None.
+    def _legend_png(self, name, workspace_name, own=None):
+        """The legend of the style, as PNG bytes.
 
-        GetLegendGraphic needs a LAYER even for a stored style, and its kind
-        matters (measured on 2.28.5): a raster style drawn with a vector layer
-        is a blank 20x20 image, a vector style drawn with a raster layer an
-        exception. So a coverage for a raster style, else a feature type, from
-        the style's own workspace first, then from the others.
-        TODO(#1): the library lists coverages and feature types per store
-        only, so this GETs a workspace's collection across its stores.
+        With strict=false GeoServer draws it from the style alone. With a
+        layer, one dead database broke every legend. But it gives the graphic
+        a style has of `own` only with a layer, so that one is read here. An OGC
+        exception is HTTP 200 with an XML body.
+        TODO(#1): get_legend_graphic() wants a layer and takes no strict.
         """
-        base = self.gs.rest_service.rest_endpoints.base_url
-        collection, list_key, item_key = (
-            ("coverages", "coverages", "coverage")
-            if raster
-            else ("featuretypes", "featureTypes", "featureType")
+        if own:
+            path = self._style_file_path(workspace_name, own)
+            return self._raw_rest("get", path).content
+        response = self._raw_rest(
+            "get",
+            self.gs.ows_service.ows_endpoints.wms(),
+            params={
+                "service": "WMS",
+                "version": "1.3.0",
+                "request": "GetLegendGraphic",
+                "format": "image/png",
+                "strict": "false",
+                "style": f"{workspace_name}:{name}" if workspace_name else name,
+            },
         )
-
-        def workspaces():
-            if workspace_name:
-                yield workspace_name
-            yield from (
-                ws for ws in self._get_workspace_names() if ws != workspace_name
-            )
-
-        for ws in workspaces():
-            path = f"{base}/workspaces/{quote(ws, safe='')}/{collection}.json"
-            payload = self._raw_rest("get", path).json()
-            # A layer is named as its resource, bare within the workspace.
-            for entry in self._unwrap(payload, list_key, item_key):
-                return f"{ws}:{self._name_of(entry)}"
-        return None
-
-    def _legend_png(self, layer, name, workspace_name):
-        """The legend GeoServer renders for the style, as PNG bytes.
-
-        TODO(#1): get_legend_graphic() is a plain GET through the REST client
-        (stateless, so fine in a worker), but it hands back the raw Response, an
-        OGC exception is HTTP 200 with an XML body, and it runs with the
-        client's 120 s timeout.
-        """
-        style = f"{workspace_name}:{name}" if workspace_name else name
-        response = self.gs.get_legend_graphic(layer, style=style)
         if not response.headers.get("Content-Type", "").startswith("image/"):
             raise RuntimeError(self._legend_failure(response.text))
         return response.content
@@ -677,15 +660,15 @@ class StyleTabMixin:
             or translate("StyleTabMixin", "GeoServer returned no image")
         )
 
-    def _load_legend(self, dlg, name, workspace_name, sld=None):
+    def _load_legend(self, dlg, name, workspace_name, own=None):
         """Fetch the legend into the dialog's image field, off the GUI thread.
 
         The dialog is modal and may be closed, even gone, before the picture
         lands, so the landing looks before it paints. Failures land in the
         field too: a banner would sit behind the modal.
 
-        :param sld: the style's SLD when the dialog holds it; else its SLD
-            rendition is read, to tell a raster style from a vector one.
+        :param own: the graphic the style names as its legend, a file beside
+            it or an address.
         """
         closed = []
         dlg.finished.connect(lambda _result: closed.append(True))
@@ -694,24 +677,12 @@ class StyleTabMixin:
 
         def work(task):
             try:
-                body = self._sld_of(name, workspace_name) if sld is None else sld
-                raster = has_raster_symbolizer(body)
-                layer = self._legend_layer(workspace_name, raster)
-                if layer is None:
-                    return None, (
-                        translate(
-                            "StyleTabMixin",
-                            "No raster layer to draw this raster style's legend "
-                            "with. GetLegendGraphic needs one.",
-                        )
-                        if raster
-                        else translate(
-                            "StyleTabMixin",
-                            "No vector layer to draw the legend with. "
-                            "GetLegendGraphic needs one.",
-                        )
-                    )
-                return self._legend_png(layer, name, workspace_name), None
+                if "://" in (own or ""):
+                    # Not fetched: it is another server's, perhaps.
+                    return None, translate(
+                        "StyleTabMixin", "The legend of this style is the image {}"
+                    ).format(own)
+                return self._legend_png(name, workspace_name, own), None
             except Exception as e:
                 return None, translate("StyleTabMixin", "No legend: {}").format(
                     self._error_text(e)

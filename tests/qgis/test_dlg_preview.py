@@ -17,6 +17,7 @@ Usage from the repo root folder:
 import struct
 import tempfile
 from pathlib import Path
+from urllib.parse import unquote
 
 from osgeo import gdal, osr
 from qgis.core import (
@@ -24,6 +25,7 @@ from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsError,
     QgsMapSettings,
+    QgsMessageLog,
     QgsPointXY,
     QgsProject,
     QgsRasterLayer,
@@ -31,6 +33,7 @@ from qgis.core import (
 )
 from qgis.gui import QgsMapMouseEvent
 from qgis.PyQt.QtCore import QEvent, QPoint, Qt
+from qgis.PyQt.QtWidgets import QApplication
 from qgis.PyQt.QtXml import QDomDocument
 from qgis.testing import start_app, unittest
 
@@ -77,6 +80,48 @@ class TestLayerPreview(unittest.TestCase):
         self.assertTrue(dlg.message.isHidden())
         dlg.canvas.refresh()
         dlg.close()  # with a render pending
+
+    def test_a_white_map_says_why_geoserver_refused_it(self):
+        """A style that asks for a missing attribute: QGIS wrote the reason in
+        its log only, and the window showed a white map without a word."""
+
+        def refused(name, server="http://gs"):
+            QgsMessageLog.logMessage(
+                "Map request error (Status: 200; Response: <ServiceExceptionReport>"
+                "<ServiceException>\n No &apos;nope&apos; in "
+                f"{unquote(name).replace('&', '&amp;')}\n"
+                "</ServiceException></ServiceExceptionReport>; URL: "
+                f"{server}/geoserver/ws/ows?REQUEST=GetMap&LAYERS={name}&STYLES=)",
+                "WMS",
+                Qgis.MessageLevel.Warning,
+            )
+
+        self.layer.source = lambda: "layers=a%26b&url=http://GS/geoserver/ws/ows"
+        dlg = LayerPreviewDialog("ws:a & b", self.layer)
+        dlg.show()
+        self.addCleanup(dlg.close)
+        dlg.canvas.renderStarting.emit()
+        refused("other")  # a layer of the project, or of another preview
+        refused("a %26 b", "http://production")  # its namesake in the project
+        self.assertTrue(dlg.message.isHidden())
+        refused("a %26 b")  # as QGIS writes it
+        dlg.canvas.mapCanvasRefreshed.emit()
+        self.assertEqual(dlg.message.text(), "No 'nope' in a & b")
+        self.assertFalse(dlg.message.isHidden())
+        # The style is repaired, and the user moves the map.
+        dlg.canvas.renderStarting.emit()
+        dlg.canvas.mapCanvasRefreshed.emit()
+        self.assertTrue(dlg.message.isHidden())
+
+    def test_a_layer_that_did_not_load_says_geoservers_reason(self):
+        gone = QgsRasterLayer("/no/such.tif", "gone")
+        dlg = LayerPreviewDialog("ws:gone", gone, reason="Schema 'x' does not exist.")
+        self.assertIn("did not load: Schema 'x' does not exist.", dlg.message.text())
+        dlg.show()
+        self.addCleanup(dlg.close)
+        dlg._say("A long reason of the server. " * 20)
+        QApplication.processEvents()
+        self.assertLess(dlg.message.height(), dlg.height() / 4)
 
     def test_without_an_extent_the_world(self):
         self.assertEqual(

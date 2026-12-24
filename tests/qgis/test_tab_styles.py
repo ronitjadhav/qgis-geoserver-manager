@@ -14,6 +14,7 @@ import shutil
 import tempfile
 import zipfile
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from qgis.core import QgsProject
@@ -737,89 +738,38 @@ def png_bytes():
     return bytes(buffer.data())
 
 
-RASTER_SLD = (
-    '<StyledLayerDescriptor version="1.0.0"><sld:RasterSymbolizer><ColorMap/>'
-    "</sld:RasterSymbolizer></StyledLayerDescriptor>"
-)
-
-
 class LegendFakeGS(FakeGS):
-    """Feature types and coverages to draw with, and a GetLegendGraphic that
-    answers a PNG or an OGC exception (HTTP 200 with XML, as GeoServer does)."""
+    """A GetLegendGraphic that answers a PNG or an OGC exception (HTTP 200 with
+    XML, as GeoServer does), and the graphic a style names as its legend."""
 
-    def __init__(
-        self,
-        layers=("tiger:poi", "topp:states"),
-        exception=None,
-        coverages=("nurc:mosaic",),
-        body=SLD,
-    ):
+    ows_service = SimpleNamespace(ows_endpoints=SimpleNamespace(wms=lambda: "/wms"))
+
+    def __init__(self, exception=None, own=None):
         super().__init__()
-        self.layers = list(layers)
-        self.coverages = list(coverages)
-        self.exception = exception
+        self.own = own
         self.legend_calls = []
-        outer = self
+        client = self.rest_service.rest_client
+        read = client.get
 
-        class Response:
-            status_code = 200
-            content = body.encode()
+        def get(path, params=None, **kwargs):
+            if not (path == "/wms" or "/resource/" in path):
+                return read(path, **kwargs)
+            self.legend_calls.append((path, params))
+            text = exception or ""
+            return SimpleNamespace(
+                status_code=200,
+                headers={"Content-Type": "text/xml" if exception else "image/png"},
+                text=text,
+                content=text.encode() or png_bytes(),
+            )
 
-            def __init__(inner, payload=None):
-                inner._payload = payload or {}
+        client.get = get
 
-            def json(inner):
-                return inner._payload
-
-        class Client:
-            def get(inner, path, **kwargs):
-                outer.calls.append(("GET", path, kwargs))
-                parts = path.split("/")
-                if path.startswith("/rest/workspaces/") and len(parts) == 5:
-                    workspace, collection = parts[3], parts[4]
-                    names, key, item = (
-                        (outer.coverages, "coverages", "coverage")
-                        if collection == "coverages.json"
-                        else (outer.layers, "featureTypes", "featureType")
-                    )
-                    found = [
-                        {"name": name.split(":", 1)[1]}
-                        for name in names
-                        if name.startswith(f"{workspace}:")
-                    ]
-                    return Response({key: {item: found} if found else ""})
-                return Response()
-
-        class Endpoints(type(self.rest_service.rest_endpoints)):
-            base_url = "/rest"  # the real one has no layers path, only base_url
-
-        self.rest_service.rest_client = Client()
-        self.rest_service.rest_endpoints = Endpoints()
-
-    def get_workspaces(self):
-        names = sorted({n.split(":")[0] for n in self.layers + self.coverages})
-        return ([{"name": name} for name in names or ["topp"]], 200)
-
-    def get_legend_graphic(
-        self, layer, format="image/png", language=None, style=None, workspace_name=None
-    ):
-        self.legend_calls.append((layer, style, workspace_name))
-
-        class Legend:
-            pass
-
-        response = Legend()
-        if self.exception:
-            response.headers = {
-                "Content-Type": "application/vnd.ogc.se_xml;charset=UTF-8"
-            }
-            response.text = self.exception
-            response.content = self.exception.encode()
-        else:
-            response.headers = {"Content-Type": "image/png"}
-            response.text = ""
-            response.content = png_bytes()
-        return response
+    def get_style_definition(self, name, workspace_name=None):
+        definition, code = super().get_style_definition(name, workspace_name)
+        if self.own:
+            definition = {**definition, "legend": {"onlineResource": self.own}}
+        return definition, code
 
 
 class TestLegendPreview(unittest.TestCase):
@@ -832,59 +782,50 @@ class TestLegendPreview(unittest.TestCase):
         self.dlg.show_warning_message = lambda t: None
         Recording.opened.clear()
 
-    def test_a_layer_of_the_styles_workspace_first_then_any(self):
-        self.assertEqual(self.dlg._legend_layer("topp"), "topp:states")
-        # the workspace's own collection was asked, not the whole server's
-        self.assertIn(
-            "/rest/workspaces/topp/featuretypes.json",
-            [call[1] for call in self.dlg.gs.calls if call[0] == "GET"],
-        )
-        self.assertEqual(self.dlg._legend_layer("nurc"), "tiger:poi")
-        self.assertEqual(self.dlg._legend_layer(None), "tiger:poi")
-        self.dlg.gs = LegendFakeGS(layers=(), coverages=())
-        self.assertIsNone(self.dlg._legend_layer("topp"))
-
-    def test_a_layer_of_the_styles_kind_draws_its_legend(self):
-        """Measured on 2.28.5: a raster style drawn with a vector layer is a
-        blank 20x20 image, a vector style drawn with a raster layer an
-        exception. The first layer of the workspace was taken, any kind."""
-        self.assertEqual(self.dlg._legend_layer("topp", raster=True), "nurc:mosaic")
-        self.dlg.gs = LegendFakeGS(
-            layers=("nurc:bounds",), coverages=("nurc:mosaic",), body=RASTER_SLD
-        )
+    def legend(self, row):
+        """Open a style; the label its legend landed in."""
         with patch.object(tab_styles, "ResourceFormDialog", Recording):
-            self.dlg._show_style_info(["rain", "nurc"])
-        self.assertEqual(self.dlg.gs.legend_calls, [("nurc:mosaic", "nurc:rain", None)])
+            self.dlg._show_style_info(row)
+        return Recording.opened[-1].get_widget("legend")
 
-    def test_the_legend_lands_in_the_open_dialog(self):
-        with patch.object(tab_styles, "ResourceFormDialog", Recording):
-            self.dlg._show_style_info(["roads_style", "topp"])
-        label = Recording.opened[0].get_widget("legend")
-        self.assertIsNotNone(label.pixmap())
-        self.assertFalse(label.pixmap().isNull())
-        self.assertEqual(
-            self.dlg.gs.legend_calls, [("topp:states", "topp:roads_style", None)]
-        )
+    def test_the_legend_needs_no_layer(self):
+        """It was drawn with the first layer of the server: with that layer's
+        database down, every legend was a Java error after 20 s."""
+        for row, style in (
+            (["roads_style", "topp"], "topp:roads_style"),
+            (["population", GLOBAL], "population"),
+        ):
+            with self.subTest(style):
+                label = self.legend(row)
+                self.assertFalse(label.pixmap().isNull())
+                ((path, params),) = self.dlg.gs.legend_calls
+                self.assertEqual(path, "/wms")
+                self.assertEqual(params["style"], style)
+                self.assertEqual(params["strict"], "false")
+                self.assertNotIn("layer", params)
+                self.dlg.gs.legend_calls.clear()
 
-    def test_a_global_style_is_asked_for_by_its_bare_name(self):
-        with patch.object(tab_styles, "ResourceFormDialog", Recording):
-            self.dlg._show_style_info(["population", GLOBAL])
-        self.assertEqual(self.dlg.gs.legend_calls, [("tiger:poi", "population", None)])
+    def test_a_graphic_of_its_own_is_the_legend(self):
+        # GeoServer gives it with a layer only (measured on 2.28.5).
+        self.dlg.gs = LegendFakeGS(own="icons/my own.png")
+        for row, folder in (
+            (["roads_style", "topp"], "workspaces/topp/styles"),
+            (["population", GLOBAL], "styles"),
+        ):
+            self.assertFalse(self.legend(row).pixmap().isNull())
+            self.assertEqual(
+                self.dlg.gs.legend_calls.pop(),
+                (f"/rest/resource/{folder}/icons/my%20own.png", None),
+            )
+        self.dlg.gs = LegendFakeGS(own="https://example.org/legend.png")
+        label = self.legend(["population", GLOBAL])
+        self.assertIn("https://example.org/legend.png", label.text())
+        self.assertEqual(self.dlg.gs.legend_calls, [])
 
     def test_an_ogc_exception_becomes_a_sentence_not_a_broken_picture(self):
         self.dlg.gs = LegendFakeGS(exception=EXCEPTION_XML)
-        with patch.object(tab_styles, "ResourceFormDialog", Recording):
-            self.dlg._show_style_info(["population", GLOBAL])
-        label = Recording.opened[0].get_widget("legend")
+        label = self.legend(["population", GLOBAL])
         self.assertIn("No such style: nope", label.text())
-
-    def test_no_layer_at_all_is_explained_without_asking(self):
-        self.dlg.gs = LegendFakeGS(layers=())
-        with patch.object(tab_styles, "ResourceFormDialog", Recording):
-            self.dlg._show_style_info(["population", GLOBAL])
-        label = Recording.opened[0].get_widget("legend")
-        self.assertIn("No vector layer", label.text())
-        self.assertEqual(self.dlg.gs.legend_calls, [])
 
     def test_a_dialog_closed_or_gone_before_the_legend_lands_is_left_alone(self):
         from qgis.PyQt import sip

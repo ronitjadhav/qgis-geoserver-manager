@@ -281,6 +281,10 @@ The first two are buttons; the other actions are in the **More** menu.
 **Preview**: drag to pan, scroll to zoom, click a feature for its attributes.
 ```
 
+When GeoServer cannot draw the layer, the preview says why. For example, the
+style uses an attribute the layer does not have, or the table is no longer in
+the database.
+
 ### Edit a layer
 
 Click the name of a layer to edit it. The first tab holds what you can

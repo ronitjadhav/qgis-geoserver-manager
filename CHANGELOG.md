@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** A preview that stays white says why. GeoServer's reason, such as a
+  style that uses an attribute the layer does not have, was in QGIS's log only.
+  A layer that did not load gave the same words for each reason.
+- **Fixed.** The legend of a style no longer depends on a layer. When the first
+  layer of the workspace had a database that did not answer, each legend took
+  25 seconds and ended in a Java error.
+- **Fixed.** **Preview** and **Add to QGIS** load a layer with an `&` in its name.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

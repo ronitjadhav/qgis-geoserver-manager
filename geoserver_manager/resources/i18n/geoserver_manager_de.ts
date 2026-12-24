@@ -5161,14 +5161,9 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <translation>GeoServer hat kein Bild zurückgegeben</translation>
     </message>
     <message>
-        <location filename="../../gui/tab_styles.py" line="702" />
-        <source>No raster layer to draw this raster style's legend with. GetLegendGraphic needs one.</source>
-        <translation>Kein Rasterlayer, mit dem die Legende dieses Rasterstils gezeichnet werden kann. GetLegendGraphic braucht einen.</translation>
-    </message>
-    <message>
-        <location filename="../../gui/tab_styles.py" line="708" />
-        <source>No vector layer to draw the legend with. GetLegendGraphic needs one.</source>
-        <translation>Kein Vektorlayer, mit dem die Legende gezeichnet werden kann. GetLegendGraphic braucht einen.</translation>
+        <location filename="../../gui/tab_styles.py" line="682" />
+        <source>The legend of this style is the image {}</source>
+        <translation>Die Legende dieses Stils ist das Bild {}</translation>
     </message>
     <message>
         <location filename="../../gui/tab_styles.py" line="716" />
