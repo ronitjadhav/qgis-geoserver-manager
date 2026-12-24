@@ -34,6 +34,7 @@ from geoserver_manager.toolbelt.payload import (
     GEOMETRY_TYPES,
     TIME_UNITS,
     VIEW_FIELDS,
+    as_list,
     bbox_text,
     dimension_attributes,
     dimension_form_values,
@@ -66,7 +67,8 @@ _PROJECTION_POLICIES = ("FORCE_DECLARED", "REPROJECT_TO_DECLARED", "NONE")
 # GeoWebCache, which caches EPSG:900913 and EPSG:4326 for every layer by default.
 PROTOCOLS = ("WMS", "WFS", "WMTS")
 
-_WMTS_TILE_MATRIX_SET = "EPSG:900913"
+# What to ask of a tile cache when it has them: an image format, a gridset.
+_TILES = ("image/png", "EPSG:900913")
 # GeoServer's own Layer Preview page renders at 768 px on the long side.
 _PREVIEW_SIZE = 768
 # The first row of a page reads a workspace's WMTS stores; the rows fanned out
@@ -1666,8 +1668,11 @@ class LayerTabMixin:
         """
         settings = self.plg_settings.get_plg_settings()
         workspace = qualified_name.rpartition(":")[0]
+        tiles = _TILES
         if protocol == "WFS":
             self._refuse_foreign_wfs(workspace, settings.geoserver_url)
+        elif protocol == "WMTS":
+            tiles = self._tiles_offered(qualified_name, crs)
 
         def build(crs="EPSG:4326", qualified_tiles=False):
             uri, provider = self._layer_uri(
@@ -1680,6 +1685,7 @@ class LayerTabMixin:
                 (settings.geoserver_username, settings.geoserver_password),
                 qualified_tiles=qualified_tiles,
                 crs=crs,
+                tiles=tiles,
             )
             layer_class = QgsVectorLayer if provider == "WFS" else QgsRasterLayer
             return layer_class(uri, title, provider)
@@ -1706,6 +1712,36 @@ class LayerTabMixin:
             # replace its error with "ws:layer not found".
             layer = build(qualified_tiles=True)
         return layer
+
+    def _tiles_offered(self, qualified_name, crs):
+        """(image format, gridset) for the WMTS of a layer, as its tile cache has.
+
+        QGIS calls a layer valid that asks for others, and draws nothing. The
+        project's own gridset comes first: QGIS warps the tiles of any other.
+        """
+        try:
+            cached = self._gwc_layer_detail(qualified_name)
+            formats = [str(name) for name in as_list(cached.get("mimeFormats"))]
+            grids = [grid["gridSetName"] for grid in as_list(cached.get("gridSubsets"))]
+        except Exception as error:  # a non-administrator may not read it
+            self.log(f"Could not read the tile cache of {qualified_name}: {error}")
+            return _TILES
+        images = [name for name in formats if name.startswith("image/")]
+        if formats and not images:
+            raise RuntimeError(
+                translate(
+                    "LayerTabMixin",
+                    "Its tile cache has no images, only {}. Add the layer as WMS.",
+                ).format(", ".join(formats))
+            )
+
+        def best(offered, *wanted):
+            names = (name for name in (*wanted, *offered) if name in offered)
+            return next(names, wanted[-1])
+
+        image, gridset = _TILES
+        own = crs.authid() if crs and not crs.isGeographic() else None
+        return best(images, image), best(grids, own, gridset)
 
     def _draws_in(self, crs, workspace, extent):
         """Whether GeoServer draws a layer of this WGS 84 extent right in `crs`."""
@@ -1786,6 +1822,7 @@ class LayerTabMixin:
         credentials=("", ""),
         qualified_tiles=False,
         crs="EPSG:4326",
+        tiles=_TILES,
     ):
         """Provider URI for one GeoServer layer. Returns (uri, provider_key).
 
@@ -1812,6 +1849,7 @@ class LayerTabMixin:
         GeoServer and Cloud 2.28.6 list that workspace's layers bare.
 
         `crs` is for the images of WMS only: a WFS and a WMTS bring their own.
+        `tiles` is for WMTS only: the image format and the gridset.
         """
         workspace, _, name = qualified_name.rpartition(":")
         base = LayerTabMixin._service_base(base_url, workspace)
@@ -1832,12 +1870,13 @@ class LayerTabMixin:
                 "wms",
             )
         if protocol == "WMTS":
-            # No crs= here: the tile matrix set fixes it (EPSG:900913), and a
+            image, gridset = tiles
+            # No crs= here: the tile matrix set fixes it, and a
             # crs=EPSG:4326 alongside made QGIS accept the layer and reproject
             # every tile on the fly (measured on 2.28.5 / QGIS 3.44).
             return (
-                f"format=image/png&layers={qualified_name if qualified_tiles else name}&styles="
-                f"&tileMatrixSet={_WMTS_TILE_MATRIX_SET}"
+                f"format={image}&layers={qualified_name if qualified_tiles else name}&styles="
+                f"&tileMatrixSet={gridset}"
                 f"&url={base}/gwc/service/wmts?REQUEST=GetCapabilities"
                 f"&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
                 "wms",

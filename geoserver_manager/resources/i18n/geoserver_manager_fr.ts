@@ -4213,6 +4213,11 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
         <translation>Le style '{style}' existe déjà dans '{workspace}'. Le remplacer modifie le rendu de toutes les couches qui l'utilisent.</translation>
     </message>
     <message>
+        <location filename="../../gui/tab_layers.py" line="1732" />
+        <source>Its tile cache has no images, only {}. Add the layer as WMS.</source>
+        <translation>Son cache de tuiles n'a pas d'images, seulement {}. Ajoutez la couche en WMS.</translation>
+    </message>
+    <message>
         <location filename="../../gui/tab_layers.py" line="1669" />
         <source>GeoServer advertises its WFS at {}, not at {} where the plugin connects, and QGIS would send the user name and password there. Check the Proxy base URL in the Global settings of the Server tab, or add the layer as WMS.</source>
         <translation>GeoServer annonce son WFS à {}, et non à {} où l'extension se connecte, et QGIS y enverrait le nom d'utilisateur et le mot de passe. Vérifiez l'URL du proxy dans les Paramètres globaux de l'onglet Serveur, ou ajoutez la couche en WMS.</translation>

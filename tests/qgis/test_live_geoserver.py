@@ -575,21 +575,23 @@ class TestLiveGeoServer(unittest.TestCase):
                 project.setCrs(crs)
                 layer = self.add_to_qgis("archsites", "WMS")
                 self.assertEqual(layer.crs().authid(), images)
-                settings = QgsMapSettings()
-                settings.setLayers([layer])
-                settings.setDestinationCrs(crs)
-                settings.setExtent(
-                    settings.layerExtentToOutputExtent(layer, layer.extent())
-                )
-                settings.setOutputSize(QSize(60, 60))
-                settings.setBackgroundColor(Qt.GlobalColor.transparent)
-                job = QgsMapRendererParallelJob(settings)
-                job.start()
-                while job.isActive():
-                    QCoreApplication.processEvents()
-                image = job.renderedImage()
-                points = [(x, y) for x in range(60) for y in range(60)]
-                self.assertTrue(any(image.pixelColor(*at).alpha() for at in points))
+                self.assertTrue(self.draws(layer, crs))
+
+    def draws(self, layer, crs):
+        """Whether QGIS draws anything of the layer on a map in this CRS."""
+        settings = QgsMapSettings()
+        settings.setLayers([layer])
+        settings.setDestinationCrs(crs)
+        settings.setExtent(settings.layerExtentToOutputExtent(layer, layer.extent()))
+        settings.setOutputSize(QSize(60, 60))
+        settings.setBackgroundColor(Qt.GlobalColor.transparent)
+        job = QgsMapRendererParallelJob(settings)
+        job.start()
+        while job.isActive():
+            QCoreApplication.processEvents()
+        image = job.renderedImage()
+        points = [(x, y) for x in range(60) for y in range(60)]
+        return any(image.pixelColor(*at).alpha() for at in points)
 
     def add_to_qgis(self, name, protocol):
         before = set(QgsProject.instance().mapLayers())
@@ -854,8 +856,9 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(forms.shown[0]["gridset"], GRIDSET)
         self.assertEqual(forms.shown[0]["srs"], "EPSG:26713")
 
-    def cache_in(self, gridsets):
-        with answering({"gridsets": [[name, None, None] for name in gridsets]}):
+    def cache_in(self, gridsets, **more):
+        gridsets = [[name, None, None] for name in gridsets]
+        with answering({"gridsets": gridsets, **more}):
             self.dlg._show_gwc_layer_info(self.row("Tile Cache", LAYER))
         self.said()
         self.banners.clear()
@@ -890,8 +893,15 @@ class TestLiveGeoServer(unittest.TestCase):
         # Deleted in use, it would turn the WMTS capabilities into a 400.
         self.assertFalse(self.gone_gwc(GRIDSET))
 
+    def test_55b_a_wmts_asks_for_what_the_tile_cache_has(self):
+        # PNG in EPSG:900913 gave a valid layer that drew nothing.
+        self.cache_in([GRIDSET], formats=["image/jpeg"])
+        layer = self.add_to_qgis("archsites", "WMTS")
+        self.assertEqual(layer.crs().authid(), "EPSG:26713")
+        self.assertTrue(self.draws(layer, layer.crs()))
+
     def test_56_an_unused_gridset_is_deleted(self):
-        self.cache_in(["EPSG:4326", "EPSG:900913"])
+        self.cache_in(["EPSG:4326", "EPSG:900913"], formats=["image/png", "image/jpeg"])
         self.dlg._delete_gridset(GRIDSET)
         self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' deleted."])
         self.assertTrue(self.gone_gwc(GRIDSET))

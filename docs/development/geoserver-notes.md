@@ -263,10 +263,14 @@ carries a `TODO(#1)` comment at the call site.
   published after the first *Add to QGIS* of its workspace was then "not found".
   `_fresh_capabilities()` drops the three documents of the service. It also turns off
   the WFS memory while a layer is built.
-- **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913`) and *no*
+- **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913` first) and *no*
   `crs=`. With `crs=EPSG:4326` beside it, QGIS accepted the layer, reported it as 4326
   and reprojected every tile on the fly (measured against the sandbox). Without it,
-  the layer takes the tile matrix's own CRS.
+  the layer takes the tile matrix's own CRS. QGIS calls a layer valid when the image
+  format or the gridset is not one of its own (a JPEG-only cache, a layer without
+  `EPSG:900913`). GeoServer then refuses each tile with a 400, and the map stays empty.
+  GeoServer Cloud caches a raster as JPEG only. So `_tiles_offered()` reads the tile
+  layer first (measured on 2.28.5, Cloud 3.0.2 and QGIS 3.44).
 - **Add to QGIS goes through the workspace's own service** (measured on 2.28.5 /
   QGIS 3.44). An isolated workspace's layers are in no global capabilities. On
   `{base}/ows` and `{base}/gwc/service/wmts`, its WMS and WMTS layers were invalid

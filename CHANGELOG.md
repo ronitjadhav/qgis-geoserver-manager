@@ -10,6 +10,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** A layer or a layer group added as WMS comes in the CRS of the
   project, when GeoServer can draw it there. It always came in EPSG:4326, so
   QGIS stretched its labels and broke its thin lines.
+- **Fixed.** A layer added as WMTS takes an image format and a gridset that its
+  tile cache has. It always asked for PNG in EPSG:900913. So a layer cached
+  only as JPEG, or only in a national grid, was added and stayed empty.
 
 ## 1.1.0 - 2026-12-03
 

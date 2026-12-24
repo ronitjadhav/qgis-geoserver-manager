@@ -12,6 +12,7 @@ Usage from the repo root folder:
 """
 
 # standard library
+import re
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -3231,6 +3232,63 @@ class TestFreshCapabilities(unittest.TestCase):
                 self.assertEqual(settings.value(key), 0)
                 again.__exit__(None, None, None)
                 self.assertEqual(settings.value(key), kept)
+
+
+class TestTilesOffered(unittest.TestCase):
+    """QGIS calls a layer valid that asks for tiles nobody has, and draws
+    nothing: "added to the project", and an empty map."""
+
+    PNG, JPEG = "image/png", "image/jpeg"
+    MVT = "application/vnd.mapbox-vector-tile"
+
+    def ask(self, formats, grids, project="EPSG:4326"):
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(url="http://gs/geoserver")
+        dlg._gwc_layer_detail = lambda name: {
+            "name": name,
+            "mimeFormats": formats,
+            "gridSubsets": [{"gridSetName": grid} for grid in grids],
+        }
+        crs = QgsCoordinateReferenceSystem(project)
+        with patch.object(tab_layers, "QgsRasterLayer") as layer:
+            dlg._server_layer("WMTS", "topp:states", "states", crs)
+        uri = layer.call_args.args[0]
+        return tuple(
+            re.search(f"(?:^|&){key}=([^&]*)", uri).group(1)
+            for key in ("format", "tileMatrixSet")
+        )
+
+    def test_the_format_and_the_grid_are_ones_the_tile_cache_has(self):
+        png, jpeg, mvt = self.PNG, self.JPEG, self.MVT
+        web, wgs, swiss = "EPSG:900913", "EPSG:4326", "EPSG:2056"
+        for formats, grids, project, asked in (
+            ([jpeg, png], [wgs, web], wgs, (png, web)),
+            ([jpeg], [wgs, web], wgs, (jpeg, web)),
+            ([mvt, jpeg], [wgs], wgs, (jpeg, wgs)),
+            ([png], [swiss], wgs, (png, swiss)),
+            # The project's own grid is drawn as it is, any other one warped.
+            ([png], [wgs, web, swiss], swiss, (png, swiss)),
+            ([png], [wgs, web], swiss, (png, web)),
+            ([], [], wgs, (png, web)),
+        ):
+            with self.subTest(formats=formats, grids=grids, project=project):
+                self.assertEqual(self.ask(formats, grids, project), asked)
+
+    def test_a_tile_cache_without_images_is_refused(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.ask([self.MVT], ["EPSG:900913"])
+        self.assertIn(self.MVT, str(caught.exception))
+        self.assertIn("WMS", str(caught.exception))
+
+    def test_a_tile_cache_nobody_may_read_is_asked_for_the_usual(self):
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(url="http://gs/geoserver")
+        dlg._gwc_layer_detail = lambda name: 1 / 0  # or a 403
+        with patch.object(tab_layers, "QgsRasterLayer") as layer:
+            dlg._server_layer("WMTS", "topp:states", "states")
+        uri = layer.call_args.args[0]
+        self.assertIn("format=image/png&", uri)
+        self.assertIn("&tileMatrixSet=EPSG:900913&", uri)
 
 
 class TestQualifiedWmts(unittest.TestCase):
