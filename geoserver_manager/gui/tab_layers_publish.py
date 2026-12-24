@@ -129,7 +129,7 @@ class LayerPublishMixin:
                 ).format(name, found, store_type)
             )
 
-    def _available_tables(self, workspace_name, datastore_name):
+    def _available_tables(self, workspace_name, datastore_name, listing="available"):
         """Tables of a datastore that are not published as layers yet.
 
         TODO(#1): upstream as get_available_feature_types(ws, ds); the
@@ -139,7 +139,7 @@ class LayerPublishMixin:
         path = self.gs.rest_service.rest_endpoints.featuretypes(
             workspace_name, datastore_name
         )
-        payload = self._raw_rest("get", path, params={"list": "available"}).json()
+        payload = self._raw_rest("get", path, params={"list": listing}).json()
         return sorted(self._unwrap(payload, "list", "string"))
 
     def _publish_fields(self, workspace_names):
@@ -299,6 +299,7 @@ class LayerPublishMixin:
 
     def _on_publish_source_changed(self, dlg, source):
         """Show the fields of the chosen source only."""
+        dlg.refuse("")  # it was said of the other source
         wanted = _SOURCE_FIELDS.get(source, ())
         for key in {key for keys in _SOURCE_FIELDS.values() for key in keys}:
             dlg.set_field_visible(key, key in wanted)
@@ -328,8 +329,8 @@ class LayerPublishMixin:
     def _refill_publish_combos(self, dlg, workspace=None, datastore=None):
         """Cascade: workspace -> its datastores -> the store's unpublished tables.
 
-        A fetch that fails leaves its combo empty (and logs why); the required
-        check then stops Save with the empty combo highlighted. The QGIS
+        A fetch that fails leaves its combo empty, and the form says why; the
+        required check then stops Save with the empty combo highlighted. The QGIS
         source never reads these combos, so a workspace change there costs
         nothing; switching back to the table source fills them.
         """
@@ -340,6 +341,7 @@ class LayerPublishMixin:
         ds_combo = dlg.get_widget("datastore")
         table_combo = dlg.get_widget("table")
         workspace = workspace or ws_combo.currentText()
+        problem = ""
 
         if datastore is None:
             ds_combo.blockSignals(True)  # the table refill below is explicit
@@ -349,6 +351,7 @@ class LayerPublishMixin:
                     self._wait_for(lambda: self._datastore_names(workspace))
                 )
             except Exception as e:
+                problem = self._error_text(e)
                 self.log(f"Could not list datastores of {workspace}: {e}")
             ds_combo.blockSignals(False)
             datastore = ds_combo.currentText()
@@ -360,7 +363,9 @@ class LayerPublishMixin:
                     self._wait_for(lambda: self._available_tables(workspace, datastore))
                 )
             except Exception as e:
+                problem = self._error_text(e)
                 self.log(f"Could not list tables of {workspace}/{datastore}: {e}")
+        dlg.refuse(problem)
 
     def _publish_workspaces(self):
         """The workspaces a publish form offers, or None once a failure or an

@@ -2480,7 +2480,7 @@ class GeoServerMainDialog(
         show(first)
 
     def _warn_if_store_unreachable(self, name, read):
-        """After a store was saved: make GeoServer open it, and say so if it cannot.
+        """After a save or a reset: make GeoServer open the store, say if it cannot.
 
         GeoServer stores whatever URL, path or password it is given and only
         fails when a layer is listed or drawn. `read()` is a cheap GET that
@@ -2494,10 +2494,10 @@ class GeoServerMainDialog(
         except Exception as error:  # the reason is what the user needs
             self.show_warning_message(
                 self.tr(
-                    "'{}' was saved, but GeoServer cannot read it: {} Check the "
-                    "connection, the path and the password. The server log says "
-                    "why: Server tab, Logging, Show the log."
-                ).format(name, self._error_text(error))
+                    "GeoServer cannot read '{}' ({}). Check the connection, the "
+                    "path and the password. The server log says why: Server tab, "
+                    "Logging, Show the log."
+                ).format(name, self._error_text(error).rstrip("."))
             )
 
     def _report_partial_failures(self, failures):

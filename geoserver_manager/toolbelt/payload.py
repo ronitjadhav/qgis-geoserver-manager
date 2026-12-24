@@ -11,6 +11,10 @@ one-item list. Every tab used to carry its own copy of these rules.
 No QGIS import: the unit suite runs this on a plain Python.
 """
 
+import math
+import re
+from datetime import datetime
+
 
 def unwrap(payload, list_key, item_key):
     """Entries of a collection payload, always as a list."""
@@ -240,6 +244,15 @@ TIME_UNITS = (
 # then breaks the layer (measured on 2.28.5), so the form offers only these.
 _TIME_BINDINGS = ("Date", "Timestamp", "Time")
 _ELEVATION_BINDINGS = ("Short", "Integer", "Long", "Float", "Double", "BigDecimal")
+# The times GeoServer reads as a reference value (measured on 2.28.5 and 3.0.2).
+_NEAREST_TIME = re.compile(
+    r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?|(?i:current)"
+)
+_DATE, _PERIOD = r"(\d{4}(-\d\d){0,2}|\d{4}-\d\d-\d\dT[\d:.]+Z)", r"P[\dT]\w*"
+_FIXED_TIME = re.compile(
+    rf"{_DATE}(/({_DATE}|{_PERIOD}|(?i:current|now)))?"
+    rf"|{_PERIOD}/({_DATE}|(?i:present))|(?i:current|now|present)"
+)
 
 
 def attribute_bindings(resource):
@@ -262,6 +275,21 @@ def dimension_attributes(resource, dimension):
     return [name for name, binding in attribute_bindings(resource) if binding in kinds]
 
 
+def reads_reference(dimension, strategy, text):
+    """Whether GeoServer reads this reference value of a dimension's default.
+    It stores any text, and one it cannot read breaks every map of the layer."""
+    nearest = strategy == "NEAREST"
+    try:
+        if dimension == "elevation":  # a number; a fixed one can be a range
+            numbers = text.split("/", 0 if nearest else 1)
+            return all(math.isfinite(float(number)) for number in numbers)
+        if nearest and text[:1].isdigit():
+            datetime.fromisoformat(text[:19])  # refuses a 30 February
+    except ValueError:
+        return False
+    return bool((_NEAREST_TIME if nearest else _FIXED_TIME).fullmatch(text))
+
+
 def dimension_form_values(resource):
     """Each dimension's settings as the form shows them, prefixed time_ or
     elevation_. A resolution is split into a number and, for time, a unit."""
@@ -281,7 +309,7 @@ def dimension_form_values(resource):
                 f"{dimension}_attribute": str(info.get("attribute") or ""),
                 f"{dimension}_end_attribute": str(info.get("endAttribute") or ""),
                 f"{dimension}_presentation": info.get("presentation") or "LIST",
-                f"{dimension}_default": default.get("strategy") or "MINIMUM",
+                f"{dimension}_default": default.get("strategy") or "BUILTIN",
                 f"{dimension}_reference": "" if reference is None else str(reference),
             }
         )

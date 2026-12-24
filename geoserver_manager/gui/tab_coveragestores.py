@@ -413,6 +413,9 @@ class CoverageStoreTabMixin:
                     "CoverageStoreTabMixin", "'{}' reset: GeoServer re-reads it."
                 ).format(name)
             )
+            self._warn_if_store_unreachable(
+                name, lambda: self._fetch_list(self.gs.get_coverages, ws_name, name)
+            )
 
     # -- Coverages -------------------------------------------------------------
 

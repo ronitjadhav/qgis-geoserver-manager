@@ -1276,7 +1276,12 @@ class DatastoreTabMixin:
         """Listing the store's unpublished tables makes GeoServer connect: a
         wrong host, password or path shows now, not at the first layer."""
         ws, name = values["workspace"], values["name"]
-        self._warn_if_store_unreachable(name, lambda: self._available_tables(ws, name))
+        # GeoServer names a shapefile's table from its path, without opening it.
+        shapefile = values.get("type") == "Shapefile"
+        listing = "available_with_geom" if shapefile else "available"
+        self._warn_if_store_unreachable(
+            name, lambda: self._available_tables(ws, name, listing)
+        )
 
     def _reset_datastore(self, row_data):
         """Make GeoServer re-read the store: a changed schema, new tables, a
@@ -1294,6 +1299,9 @@ class DatastoreTabMixin:
                 translate(
                     "DatastoreTabMixin", "'{}' reset: GeoServer re-reads it."
                 ).format(name)
+            )
+            self._warn_if_reaches_nothing(
+                {"workspace": ws_name, "name": name, "type": row_data[2]}
             )
 
     def _delete_datastore(self, row_data):
