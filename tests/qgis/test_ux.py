@@ -13,6 +13,7 @@ Usage from the repo root folder:
 import sys
 import time
 from contextlib import ExitStack, contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QTranslator
@@ -526,6 +527,8 @@ class TestWindowTitleAndEnter(unittest.TestCase):
 
     def test_the_title_names_the_server_while_connected(self):
         class FakeGS:
+            rest_service = SimpleNamespace(rest_client=SimpleNamespace())
+
             def get_workspaces(inner):
                 return ([], 200)
 

@@ -429,9 +429,11 @@ carries a `TODO(#1)` comment at the call site.
   `/rest/reset` answer 200 at once on the sandbox. The pages of GeoServer's web
   interface are `/web/wicket/bookmarkable/{class}` (a wrong class is a 404).
 - **GeoServer Cloud** (the live suite runs on 2.28.6 and 3.0.2, both with a
-  `datadir` and a `pgconfig` catalog). Its gateway answers a path with an
-  encoded colon (`EPSG%3A4326`) with a 400, where GeoServer accepts it. So a
-  gridset or a qualified layer keeps its colon in a path. On 3.0.2 the tile
+  `datadir` and a `pgconfig` catalog). Its REST service refuses every path with
+  a percent sign, where GeoServer accepts it. That is a 400 on 3.0.2 and a 500 on
+  2.28.6. So a gridset (`EPSG:4326`) or a qualified layer keeps its colon in a path.
+  A space goes as a `+`, which Cloud reads as a space. There is no way to a name
+  with a plus sign or an accent. On 3.0.2 the tile
   service names every layer qualified on a workspace's endpoint too, and
   lists every workspace's layers there. Cloud 2.28.6 names them bare there,
   as GeoServer does. So *Add to QGIS* asks for the bare name, then for
@@ -580,7 +582,11 @@ carries a `TODO(#1)` comment at the call site.
   `quote(name, safe="")`): `RestEndpoints` interpolates them raw, and `requests`
   sends `stores/a#b.json` as `stores/a`. `tab_styles.py` (`_style_path`) and
   `tab_gwc.py` (`_gwc_layer_path`, `safe=":"` for `ws:layer`) do the same, all to
-  drop once the library quotes.
+  drop once the library quotes. The library's own methods take a raw name.
+  GeoServer reads a `+` in a path as a space, so `delete_coverage_store(ws, "a+b")`
+  deleted "a b" (measured on 2.28.5). `quote_plus_signs()` in
+  `toolbelt/dependencies.py` quotes it in every path. On GeoServer Cloud it sends a
+  space as a `+`, because Cloud takes no quoted sign (see above).
 - **Tile cache (GeoWebCache)** (rows 42–47 of #1): GeoServer caches every layer and
   layer group by itself. So `GET /gwc/rest/layers.json` (a bare JSON array of names,
   `ws:name`, a global group bare) lists about everything published.
