@@ -324,6 +324,7 @@ class GeoServerMainDialog(
         self._table_generation = 0  # bumped per table: a late fill is dropped
         self._place = None  # (tab, server) of the search, the page and the row below
         self._chosen = None  # (name, workspace) of the row that was selected
+        self._why_empty = None  # what a load that failed or was cancelled left
         # A running batch of deletes: its own slot, so a tab switch or F5 (which
         # supersede `_task`) cannot stop it half way without a word.
         self._delete = None
@@ -1034,9 +1035,10 @@ class GeoServerMainDialog(
                 outcome = "failed"
                 if slot == "_task" and self.gs is not None:
                     # Not "Nothing here yet": the server may hold plenty.
-                    self.lbl_page_info.setText(
-                        self.tr("The list did not load. Press Refresh (F5).")
+                    self._why_empty = self.tr(
+                        "The list did not load. Press Refresh (F5)."
                     )
+                    self.lbl_page_info.setText(self._why_empty)
             elif ok or completed:
                 on_success(result)
                 outcome = "done"
@@ -1118,9 +1120,8 @@ class GeoServerMainDialog(
         """The table stays as the cancelled load left it: say why it is empty."""
         self._set_loading(self._loading())
         if not self._loading() and not self._all_rows:
-            self.lbl_page_info.setText(
-                self.tr("Loading cancelled. Refresh to try again.")
-            )
+            self._why_empty = self.tr("Loading cancelled. Refresh to try again.")
+            self.lbl_page_info.setText(self._why_empty)
         self.show_warning_message(self.tr("Loading cancelled."))
 
     def _loading(self):
@@ -1304,6 +1305,7 @@ class GeoServerMainDialog(
             self._chosen = selected[0][:2] if len(selected) == 1 else None
         self._all_rows = []
         self._filtered_rows = []
+        self._why_empty = None
 
     def _on_nav_changed(self, index):
         """Load data for the selected navigation tab."""
@@ -1456,7 +1458,10 @@ class GeoServerMainDialog(
         self._apply_filter(self._current_page)
         start = self._current_page * self._page_size
         page = self._filtered_rows[start : start + self._page_size]
-        found = [index for index, row in enumerate(page) if row[:2] == self._chosen]
+        # A second column that is not the workspace changes with a save.
+        key = 2 if self._cell_click_callback(1) else 1
+        chosen = (self._chosen or ())[:key]
+        found = [index for index, row in enumerate(page) if row[:key] == chosen]
         if len(found) == 1:
             self.resultsTable.selectRow(found[0])
 
@@ -1649,6 +1654,10 @@ class GeoServerMainDialog(
         """What an empty table should say: why it is empty, and what helps."""
         if self.gs is None:
             return self.tr("Not connected. Press Refresh (F5), or open Settings.")
+        if self._task is not None:
+            return self.tr("Loading…")
+        if self._why_empty and not self._all_rows:
+            return self._why_empty
         if self._searched_in_part():
             return self.tr("No name matches. Enter searches every column.")
         search = self.searchBox.text().strip()

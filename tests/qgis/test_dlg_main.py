@@ -733,6 +733,28 @@ class TestBackgroundLoading(unittest.TestCase):
         # not "Nothing here yet": the server may hold plenty
         self.assertIn("did not load", self.dlg.lbl_page_info.text())
 
+    def test_a_search_in_an_empty_list_keeps_the_reason_on_screen(self):
+        """It read "Nothing here yet" while the list was loading, or had not."""
+
+        def shown():
+            self.dlg.searchBox.setText("x")
+            self.dlg._apply_filter()
+            return self.dlg.lbl_page_info.text()
+
+        class BrokenGS(SlowGS):
+            def get_workspaces(inner):
+                raise RuntimeError("HTTP 500: boom")
+
+        self.dlg.gs = SlowGS(latency=0.2)
+        self.dlg._load_workspaces()
+        self.assertEqual(shown(), "Loading…")
+        self.dlg._on_refresh_clicked()  # Cancel
+        self.assertEqual(shown(), "Loading cancelled. Refresh to try again.")
+        self.dlg.gs = BrokenGS(latency=0)
+        self.dlg._load_workspaces()
+        spin_until(lambda: not self.dlg._loading())
+        self.assertIn("did not load", shown())
+
     def test_a_refresh_cancels_the_load_before_it_drops_the_client(self):
         """A fetcher reads self.gs from its worker, which is safe
         only because the client never changes under a load that still owns

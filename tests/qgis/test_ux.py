@@ -718,6 +718,25 @@ class TestTheListKeepsItsPlace(unittest.TestCase):
         self.load()
         self.assertEqual(self.place(), ("road", 0, []))
 
+    def test_a_save_that_changes_the_second_column_keeps_the_row(self):
+        """The default mark of a workspace, the summary of a server setting."""
+        self.rows = [["topp", "No"], ["sf", "Yes"]]
+        self.load()
+        self.dlg.resultsTable.selectRow(0)
+        self.rows = [["topp", "Yes"], ["sf", "No"]]
+        self.load()
+        self.assertEqual(self.place()[2], ["topp"])
+
+    def test_the_same_name_in_another_workspace_is_another_row(self):
+        """Deleted in one, it must not be selected in the other for a Del key."""
+        self.dlg._extra_click_callbacks = {"Workspace": print}
+        self.rows = [["roads", "topp"], ["roads", "sf"]]
+        self.load()
+        self.dlg.resultsTable.selectRow(0)
+        del self.rows[0]
+        self.load()
+        self.assertEqual(self.place()[2], [])
+
     def test_another_tab_or_server_starts_anew(self):
         self.go_to_page_2()
         self.dlg._on_nav_changed(1)
