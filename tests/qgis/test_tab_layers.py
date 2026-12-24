@@ -1279,14 +1279,11 @@ class TestPublishSuggestions(unittest.TestCase):
     def test_a_typed_name_that_another_layer_has_too_stays(self):
         """With that layer picked it passed for a suggestion, and the next
         layer picked changed it."""
-        for reopened in (False, True):
-            form = self.form(layer=self.rivers)
-            form.set_values({"name": "Gauges_new"})
-            if reopened:
-                form = self.form(typed=form.get_values())
-            for layer in (self.gauges, self.rivers):
-                form.get_widget("qgis_layer").setLayer(layer)
-                self.assertEqual(self.texts(form)[0], "Gauges_new")
+        form = self.form(layer=self.rivers)
+        form.set_values({"name": "Gauges_new"})
+        for layer in (self.gauges, self.rivers):
+            form.get_widget("qgis_layer").setLayer(layer)
+            self.assertEqual(self.texts(form)[0], "Gauges_new")
 
     def test_a_name_the_user_emptied_is_suggested_again(self):
         form = self.form(layer=self.rivers)
@@ -1308,6 +1305,11 @@ class TestPublishSuggestions(unittest.TestCase):
         self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", self.GAUGES[3]])
         form.get_widget("qgis_layer").setLayer(self.rivers)
         self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+        form.set_values({"name": "Gauges_new"})
+        form = self.form(typed=form.get_values())
+        for layer in (self.gauges, self.rivers):
+            form.get_widget("qgis_layer").setLayer(layer)
+            self.assertEqual(self.texts(form)[0], "Gauges_new")
 
 
 class TestBatchPublish(unittest.TestCase):
