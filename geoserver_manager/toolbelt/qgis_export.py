@@ -105,7 +105,9 @@ def _write(task, parent):
         loop.quit()
 
     def progress(percent):
-        if not sip.isdeleted(box) and not box.wasCanceled():
+        if sip.isdeleted(box):  # the plugin was unloaded
+            task.cancel()
+        elif not box.wasCanceled():
             box.setValue(int(percent))
 
     label = QCoreApplication.translate("QgisExport", "Exporting…")
@@ -124,15 +126,15 @@ def _write(task, parent):
         box.setAutoReset(False)  # else it goes at 100, before the file is closed
         box.canceled.connect(task.cancel)
         box.canceled.connect(loop.quit)
-        box.destroyed.connect(task.cancel)  # the plugin was unloaded
         task.progressChanged.connect(progress)
         box.show()
         loop.exec()
         if not outcome:  # cancelled: the writer stops in a moment
             loop.exec(no_input)
-        if not sip.isdeleted(box):
-            box.hide()
-            box.deleteLater()
+        if sip.isdeleted(box):  # its file was ready first: nobody can use it
+            raise Abandoned
+        box.hide()
+        box.deleteLater()
     if not outcome or outcome[0]:
         raise Abandoned
     return outcome[1]
