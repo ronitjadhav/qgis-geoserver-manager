@@ -118,22 +118,23 @@ class TestThemeColours(unittest.TestCase):
         self.assertIsNone(status_colour("neutral", LIGHT))
         self.assertIsNone(status_colour("anything else", DARK))
 
-    def test_hint_text_is_visible_without_shouting(self):
-        for palette, name in ((LIGHT, "light"), (DARK, "dark")):
-            background = palette.color(QPalette.ColorRole.Window)
-            ratio = contrast_ratio(hint_colour(palette), background)
-            self.assertGreater(ratio, 1.5, f"hint on {name} is {ratio:.1f}:1")
-
-    def test_a_half_alpha_placeholder_is_blended_not_drawn_as_the_text(self):
-        # Qt's default: the text at alpha 128, which #rrggbb drew as the text.
-        for window, text in (("#f0f0f0", "#202020"), ("#232629", "#eff0f1")):
-            palette = palette_for(window, text)
-            placeholder = QColor(text)
-            placeholder.setAlpha(128)
-            palette.setColor(QPalette.ColorRole.PlaceholderText, placeholder)
-            hint = hint_colour(palette)
-            self.assertNotEqual(hint, QColor(text).name())
-            self.assertGreaterEqual(contrast_ratio(hint, window), 3.0, hint)
+    def test_hint_text_is_readable_in_every_theme_of_qgis(self):
+        """Their dark themes colour the placeholder for the input boxes. The
+        help text took it, and was at 1.0:1 and 1.7:1 on the form."""
+        for theme, text, window, placeholder, form in (
+            # the palette, then the background the theme's style sheet paints
+            ("default", "#000000", "#efefef", "#80000000", "#efefef"),
+            ("Night Mapping", "#aaaaaa", "#535353", "#535353", "#323232"),
+            ("Blend of Gray", "#0e0e0e", "#373737", "#727272", "#727272"),
+        ):
+            with self.subTest(theme=theme):
+                palette = palette_for(window, text)
+                palette.setColor(
+                    QPalette.ColorRole.PlaceholderText, QColor(placeholder)
+                )
+                ratio = contrast_ratio(hint_colour(palette), form)
+                self.assertGreaterEqual(ratio, 3.0)
+                self.assertLess(ratio, contrast_ratio(text, form))  # secondary
 
     def test_contrast_ratio_matches_the_wcag_extremes(self):
         self.assertAlmostEqual(contrast_ratio("#000000", "#ffffff"), 21.0, places=1)

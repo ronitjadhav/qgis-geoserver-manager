@@ -18,6 +18,7 @@ from qgis.testing import start_app, unittest
 
 # project
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
+from geoserver_manager.gui.list_table import ListTable
 
 start_app()
 
@@ -281,6 +282,32 @@ class TestResourceFormResize(unittest.TestCase):
         top = last.mapTo(page.viewport(), last.rect().topLeft()).y()
         self.assertTrue(0 <= top < page.viewport().height())
 
+    def test_the_form_grows_for_the_fields_a_choice_shows(self):
+        # It kept the height it had opened with, and a store's parameters
+        # were below the fold.
+        from qgis.PyQt.QtWidgets import QApplication
+
+        fields = [{"key": "kind", "label": "Kind", "type": "text"}] + [
+            {"key": f"p{i}", "label": "P", "type": "text", "visible": False}
+            for i in range(6)
+        ]
+        dlg = self.show(fields)
+        for i in range(6):
+            dlg.set_field_visible(f"p{i}", True)
+        QApplication.processEvents()
+        self.assertEqual(dlg._field_page["p0"].verticalScrollBar().maximum(), 0)
+
+    def test_a_code_editor_takes_the_height_of_the_form(self):
+        # It stopped at 120 px. A taller minimum drew the help over its text.
+        for bounds in ({}, {"min_height": 200}):
+            with self.subTest(**bounds):
+                code = {"key": "sql", "label": "SQL", "type": "textarea", "code": "sql"}
+                dlg = self.show([{**code, **bounds, "help": "H"}], size=(460, 560))
+                editor = dlg.get_widget("sql")
+                help_label = editor.parentWidget().layout().itemAt(1).widget()
+                self.assertGreater(editor.height(), 350)
+                self.assertGreater(help_label.y(), editor.geometry().bottom())
+
 
 class TestKeyedOptions(unittest.TestCase):
     """A combo shows a label and hands back its value, so the label can be
@@ -433,6 +460,30 @@ class TestListValues(unittest.TestCase):
         self.assertEqual(dlg.get_values(), {"user": "admin", "password": " s3cret "})
 
 
+class TestTableColumns(unittest.TestCase):
+    def test_a_row_added_on_screen_shows_its_cells(self):
+        """The Style column of a layer group showed "(…" after an Add: Qt had
+        measured it before the cell had its widget."""
+        table = ListTable(
+            [
+                {"label": "Layer or group"},
+                {"label": "Style", "type": "combo", "options": ["line"]},
+                {"label": "Zoom", "type": "spin"},
+            ],
+            ["sf:roads"],
+        )
+        table.resize(500, 300)
+        table.show()
+        table.picker.setCurrentText("sf:roads")
+        table.add_button.click()
+        for column in (1, 2):
+            cell = table.table.cellWidget(0, column)
+            self.assertGreaterEqual(
+                table.table.columnWidth(column), cell.sizeHint().width()
+            )
+        self.assertEqual(table.rows(), [["sf:roads", "", None]])
+
+
 class TestKeysAndWheel(unittest.TestCase):
     """Review of 2026-09-24: each failed before its fix."""
 
@@ -477,6 +528,65 @@ class TestKeysAndWheel(unittest.TestCase):
         self.addCleanup(dlg.close)
         QApplication.processEvents()
         self.assertIs(dlg.focusWidget(), dlg.get_widget("name"))
+
+    def test_tab_goes_from_field_to_field(self):
+        # It typed a tab into an abstract, and went round in a list or a table.
+        from qgis.PyQt.QtCore import Qt
+        from qgis.PyQt.QtTest import QTest
+        from qgis.PyQt.QtWidgets import QAbstractItemView, QApplication
+
+        for kind, value in (
+            ("textarea", "text"),
+            ("list", ["one", "two"]),
+            ("keyvalue", {"a": "1", "b": "2"}),
+            ("table", ["one", "two"]),
+        ):
+            with self.subTest(kind):
+                field = {"key": "f", "label": "F", "type": kind}
+                field["columns"] = [{"label": "Name"}]
+                dlg = ResourceFormDialog(title="t", fields=[field], values={"f": value})
+                dlg.show()
+                self.addCleanup(dlg.close)
+                box = dlg.get_widget("f")
+                view = box.findChild(QAbstractItemView)
+                if view is not None:
+                    view.setCurrentIndex(view.model().index(0, 0))
+                    box = view
+                box.setFocus()
+                QTest.keyClick(dlg.focusWidget(), Qt.Key.Key_Tab)
+                QApplication.processEvents()
+                self.assertIsNot(dlg.focusWidget(), box)
+                self.assertFalse(box.isAncestorOf(dlg.focusWidget()))  # a cell
+                self.assertEqual(dlg.get_values(), {"f": value})
+
+    def test_a_click_on_the_label_ticks_the_box(self):
+        from qgis.PyQt.QtCore import QPoint, Qt
+        from qgis.PyQt.QtTest import QTest
+
+        box = {"key": "own", "label": "Own settings", "type": "checkbox"}
+        dlg = ResourceFormDialog(title="t", fields=[box])
+        label, left = dlg._row_widgets["own"][0], Qt.MouseButton.LeftButton
+        QTest.mouseClick(label, left)
+        self.assertTrue(dlg.get_values()["own"])
+        # As the box itself: not on a right click, nor on a press dragged away.
+        QTest.mouseClick(label, Qt.MouseButton.RightButton)
+        self.assertTrue(dlg.get_values()["own"])
+        QTest.mousePress(label, left)
+        QTest.mouseRelease(label, left, pos=QPoint(-9, 200))
+        self.assertTrue(dlg.get_values()["own"])
+
+    def test_a_field_tells_a_screen_reader_its_label_and_its_help(self):
+        kinds = ("text", "textarea", "checkbox", "spinbox", "combo", "list")
+        fields = [
+            {"key": kind, "label": f"The {kind}", "type": kind, "help": f"For {kind}."}
+            for kind in kinds
+        ]
+        dlg = ResourceFormDialog(title="t", fields=fields)
+        for kind in kinds:
+            with self.subTest(kind):
+                widget = dlg.get_widget(kind)
+                self.assertEqual(widget.accessibleName(), f"The {kind}")
+                self.assertEqual(widget.accessibleDescription(), f"For {kind}.")
 
     def test_scrolling_over_a_combo_scrolls_the_form_not_the_combo(self):
         # A layer's projection policy changed under the cursor, and Save sent it.

@@ -383,7 +383,6 @@ class StyleTabMixin:
                 "required": editable,
                 "group": translate("StyleTabMixin", "Definition"),
                 "min_height": 320,
-                "max_height": None,  # grow with the dialog
                 "code": _CODE_LANGUAGES.get(style_format, True),
                 "wide": True,
                 "help": (
