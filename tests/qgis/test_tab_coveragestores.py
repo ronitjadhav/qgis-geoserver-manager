@@ -1056,9 +1056,24 @@ class TestPublishQgisRaster(RasterFixture):
         self.successes.clear()
         self.dlg._publish_qgis_raster(self.values(replace=True))
         self.assertEqual(len(self.successes), 1)
+        old_tiles = (
+            "Failed to truncate the tile cache of 'sf:My_DEM': HTTP 403: Forbidden"
+        )
+        self.assertEqual(self.warnings, [old_tiles])
+
+        # Its texts refused too: that warning hid the one about the tiles.
+        put = self.dlg.gs.rest_service.rest_client.put
+        self.dlg.gs.rest_service.rest_client.put = lambda path, **kwargs: (
+            refuse(path) if "/coverages/" in path else put(path, **kwargs)
+        )
+        self.warnings.clear()
+        self.dlg._publish_qgis_raster({**self.values(replace=True), "title": "Relief"})
         self.assertEqual(
             self.warnings,
-            ["Failed to truncate the tile cache of 'sf:My_DEM': HTTP 403: Forbidden"],
+            [
+                "Raster 'My_DEM' is published, but its title, abstract and keywords "
+                f"could not be set: HTTP 403: Forbidden. {old_tiles}"
+            ],
         )
 
     def test_a_raster_without_a_crs_is_refused_before_anything_is_sent(self):

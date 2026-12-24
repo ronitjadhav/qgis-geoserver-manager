@@ -3401,8 +3401,8 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         </translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="538" />
-        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store.
+        <location filename="../../gui/tab_layers_publish.py" line="590" />
+        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store. The title, the abstract and the keywords come from QGIS too. A vector that it replaces keeps those of the server.
 
 {}</source>
         <translation type="unfinished" />
@@ -3466,7 +3466,7 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="854" />
+        <location filename="../../gui/tab_layers_publish.py" line="870" />
         <source>WFS clients such as QGIS cannot read layer '{}' with these field names: {}. Rename them in QGIS (a to z, digits and _, a letter first), then publish again with Replace ticked.</source>
         <translation type="unfinished" />
     </message>

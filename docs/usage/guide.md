@@ -579,11 +579,12 @@ Right-click a layer in the **Layers** panel of QGIS to find the
 - With several layers selected, the entry reads **Publish 3 layers to
   GeoServer…**. One short form asks for the workspace, **Replace** and the
   style, and lists the name each layer gets. The title, the abstract and the
-  keywords of each layer come from QGIS too. The layers then upload one
-  after another. The plugin reports a layer that fails, and skips it.
-  **Cancel** stops the rest, and a closing message says what was published
-  and what was not. The plugin refuses two layers that would get the same
-  GeoServer name before anything is sent: rename one in QGIS first.
+  keywords of each layer come from QGIS too. A vector that the plugin
+  replaces keeps those of the server. The layers then upload one after
+  another. The plugin reports a layer that fails, and skips it. **Cancel**
+  stops the rest, and a closing message says what was published and what was
+  not. The plugin refuses two layers that would get the same GeoServer name
+  before anything is sent: rename one in QGIS first.
 
 For the two style entries, the plugin matches a layer loaded from the server
 through its source, and any other layer by its name.

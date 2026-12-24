@@ -348,17 +348,25 @@ class LayerPublishMixin:
         on the same dialog.
         """
         last, shown = dlg.property("suggested") or {}, dlg.get_values()
-        suggested = _NO_TEXTS
+        offered = _NO_TEXTS
         if layer is not None:
-            suggested = _suggestions(layer, shown.get("replace"))
-        suggested = {
+            offered = _suggestions(layer, shown.get("replace"))
+
+        def untouched(key, value):
+            if key in last and (shown[key] or key != "name"):
+                return shown[key] == last[key]
+            return shown[key] in ("", [], value)  # a name is never left empty
+
+        taken = {
             key: value
-            for key, value in suggested.items()
-            if key in shown and shown[key] in ("", [], value, last.get(key))
+            for key, value in offered.items()
+            if key in shown and untouched(key, value)
         }
-        dlg.set_values(suggested)
+        dlg.set_values(taken)
         shown = dlg.get_values()  # as the form trims them
-        dlg.setProperty("suggested", {**last, **{k: shown[k] for k in suggested}})
+        dlg.setProperty(
+            "suggested", {**offered, **last, **{key: shown[key] for key in taken}}
+        )
 
     def _refill_publish_combos(self, dlg, workspace=None, datastore=None):
         """Cascade: workspace -> its datastores -> the store's unpublished tables.
@@ -573,6 +581,8 @@ class LayerPublishMixin:
         listing = "\n".join(
             f"  • {layer.name()} → {name}" for layer, name in zip(layers, names)
         )
+        # Read now, like the names: a later edit in QGIS is ignored.
+        texts = {name: _suggestions(layer, False) for layer, name in zip(layers, names)}
         dlg = ResourceFormDialog(
             title=translate(
                 "LayerPublishMixin", "Publish %n Layer(s)", None, len(layers)
@@ -581,7 +591,8 @@ class LayerPublishMixin:
                 "LayerPublishMixin",
                 "The plugin uploads each layer on its own, under the name shown: a "
                 "vector as a GeoPackage datastore, a raster as a GeoTIFF coverage "
-                "store."
+                "store. The title, the abstract and the keywords come from QGIS "
+                "too. A vector that it replaces keeps those of the server."
                 "\n\n{}",
             ).format(listing),
             fields=fields,
@@ -678,10 +689,15 @@ class LayerPublishMixin:
 
             def start():
                 try:
+                    if values["replace"] and not isinstance(layer, QgsRasterLayer):
+                        path = self._layers_url(f"{values['workspace']}:{name}")
+                        exists = self.gs.rest_service.resource_exists
+                        if self._wait_for(lambda: exists(path)):
+                            texts[name] = _NO_TEXTS  # GeoServer keeps its own
                     started.append(
                         self._publish_qgis_layer(
                             {
-                                **_suggestions(layer, values["replace"]),
+                                **texts[name],
                                 "workspace": values["workspace"],
                                 # As listed and checked: a rename since then is ignored.
                                 "name": name,

@@ -1266,6 +1266,34 @@ class TestPublishSuggestions(unittest.TestCase):
         form.get_widget("replace").setChecked(True)
         self.assertEqual(self.texts(form)[:2], ["dem", "Relief"])
 
+    def test_a_text_the_user_emptied_stays_empty(self):
+        """Replace filled it in again, and the publish sent it."""
+        form = self.form(layer=self.dem)
+        form.set_values({"abstract": "", "keywords": []})
+        form.get_widget("replace").setChecked(True)
+        self.assertEqual(self.texts(form), ["dem", "Relief", "", []])
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        form.get_widget("replace").setChecked(False)
+        self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", []])
+
+    def test_a_typed_name_that_another_layer_has_too_stays(self):
+        """With that layer picked it passed for a suggestion, and the next
+        layer picked changed it."""
+        for reopened in (False, True):
+            form = self.form(layer=self.rivers)
+            form.set_values({"name": "Gauges_new"})
+            if reopened:
+                form = self.form(typed=form.get_values())
+            for layer in (self.gauges, self.rivers):
+                form.get_widget("qgis_layer").setLayer(layer)
+                self.assertEqual(self.texts(form)[0], "Gauges_new")
+
+    def test_a_name_the_user_emptied_is_suggested_again(self):
+        form = self.form(layer=self.rivers)
+        form.set_values({"name": ""})
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        self.assertEqual(self.texts(form), self.GAUGES)
+
     def test_a_table_gets_no_text_of_a_project_layer(self):
         form = self.form(layer=self.gauges)
         form.set_values({"source": tab_layers_publish._SOURCE_TABLE})
@@ -1344,20 +1372,42 @@ class TestBatchPublish(unittest.TestCase):
         about.setTitle("Alpha")
         about.setKeywords({"theme": ["water"]})
         self.layers[0].setMetadata(about)
+
+        def sent():
+            texts = [(v["title"], v["keywords"]) for v, _layer, _done in self.calls]
+            self.calls.clear()
+            return texts
+
         self.dlg._publish_layers(self.layers)
         self.finish("done")
-        sent = [(v["title"], v["keywords"]) for v, _layer, _done in self.calls]
-        self.assertEqual(sent, [("Alpha", ["water"]), ("b", [])])
+        self.assertEqual(sent(), [("Alpha", ["water"]), ("b", [])])
 
         class Replacing(ResourceFormDialog):
             def exec(inner):
                 inner.get_widget("replace").setChecked(True)
                 return QDialog.DialogCode.Accepted
 
+        class Rest:
+            class rest_endpoints:
+                base_url = BASE
+
+            def resource_exists(inner, path):  # "b" is new, Replace or not
+                return path == f"{BASE}/layers/topp:a.json"
+
+        self.dlg.gs.rest_service = Rest()
         with patch.object(tab_layers_publish, "ResourceFormDialog", Replacing):
             self.dlg._publish_layers(self.layers)
-        self.assertEqual(self.calls[-1][0]["title"], "")
-        self.assertEqual(self.calls[-1][0]["keywords"], [])
+        self.finish("done")
+        self.assertEqual(sent(), [("", []), ("b", [])])
+
+    def test_a_text_changed_in_qgis_before_its_turn_is_not_sent(self):
+        """The form was accepted with the texts of that moment."""
+        self.dlg._publish_layers(self.layers)
+        about = self.layers[1].metadata()
+        about.setAbstract("Internal: do not publish")
+        self.layers[1].setMetadata(about)
+        self.finish("done")
+        self.assertEqual(self.calls[-1][0]["abstract"], "")
 
     def test_a_failure_is_reported_and_the_next_layer_still_goes(self):
         self.dlg._publish_layers(self.layers)

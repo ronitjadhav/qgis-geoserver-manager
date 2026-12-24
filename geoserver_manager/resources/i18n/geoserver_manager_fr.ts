@@ -3405,11 +3405,11 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
         </translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="538" />
-        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store.
+        <location filename="../../gui/tab_layers_publish.py" line="590" />
+        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store. The title, the abstract and the keywords come from QGIS too. A vector that it replaces keeps those of the server.
 
 {}</source>
-        <translation>L'extension téléverse chaque couche séparément, sous le nom affiché : un vecteur comme entrepôt de données GeoPackage, un raster comme entrepôt de couvertures GeoTIFF.
+        <translation>L'extension téléverse chaque couche séparément, sous le nom affiché : un vecteur comme entrepôt de données GeoPackage, un raster comme entrepôt de couvertures GeoTIFF. Le titre, le résumé et les mots-clés viennent aussi de QGIS. Un vecteur remplacé garde ceux du serveur.
 
 {}</translation>
     </message>
@@ -3472,7 +3472,7 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
         <translation>Couche '{}' publiée. Le style '{}' existait déjà : il reste tel quel, sans être attribué à la couche.</translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="854" />
+        <location filename="../../gui/tab_layers_publish.py" line="870" />
         <source>WFS clients such as QGIS cannot read layer '{}' with these field names: {}. Rename them in QGIS (a to z, digits and _, a letter first), then publish again with Replace ticked.</source>
         <translation>Les clients WFS comme QGIS ne peuvent pas lire la couche '{}' avec ces noms de champs : {}. Renommez-les dans QGIS (a à z, chiffres et _, une lettre en premier), puis publiez à nouveau avec Remplacer coché.</translation>
     </message>

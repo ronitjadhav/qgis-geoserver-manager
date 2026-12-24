@@ -1052,7 +1052,10 @@ class CoverageStoreTabMixin:
                 try:
                     raw_rest(client, "put", metadata_path, json={"coverage": metadata})
                 except Exception as error:  # the raster itself is published
-                    raise PartlySaved(f"{partly}: {self._error_text(error)}") from error
+                    reasons = [f"{partly}: {self._error_text(error)}", *stale]
+                    raise PartlySaved(
+                        ". ".join(reason.rstrip(".") for reason in reasons)
+                    ) from error
 
         def published(_result):
             self.show_success_message(

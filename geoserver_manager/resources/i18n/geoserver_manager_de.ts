@@ -3405,11 +3405,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         </translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="538" />
-        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store.
+        <location filename="../../gui/tab_layers_publish.py" line="590" />
+        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store. The title, the abstract and the keywords come from QGIS too. A vector that it replaces keeps those of the server.
 
 {}</source>
-        <translation>Das Plugin lädt jeden Layer einzeln unter dem angezeigten Namen hoch: einen Vektor als GeoPackage-Datenspeicher, ein Raster als GeoTIFF-Rasterdatenspeicher.
+        <translation>Das Plugin lädt jeden Layer einzeln unter dem angezeigten Namen hoch: einen Vektor als GeoPackage-Datenspeicher, ein Raster als GeoTIFF-Rasterdatenspeicher. Titel, Zusammenfassung und Schlüsselwörter kommen ebenfalls aus QGIS. Ein ersetzter Vektor behält die des Servers.
 
 {}</translation>
     </message>
@@ -3472,7 +3472,7 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <translation>Layer '{}' publiziert. Stil '{}' war bereits vorhanden. Er bleibt daher unverändert und wird dem Layer nicht zugewiesen.</translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="854" />
+        <location filename="../../gui/tab_layers_publish.py" line="870" />
         <source>WFS clients such as QGIS cannot read layer '{}' with these field names: {}. Rename them in QGIS (a to z, digits and _, a letter first), then publish again with Replace ticked.</source>
         <translation>WFS-Clients wie QGIS können den Layer '{}' mit diesen Feldnamen nicht lesen: {}. Benennen Sie sie in QGIS um (a bis z, Ziffern und _, ein Buchstabe zuerst), und publizieren Sie dann erneut mit aktiviertem „Ersetzen“.</translation>
     </message>

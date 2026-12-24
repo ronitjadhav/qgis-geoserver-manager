@@ -1005,6 +1005,30 @@ class TestLiveGeoServer(unittest.TestCase):
                 )
                 self.assertEqual("ExceptionReport" in answer.text, refused, answer.text)
 
+    def test_67_publish_two_layers_with_replace(self):
+        """The one GeoServer has keeps its title, the new one brings its own."""
+        if self.dlg.gs_cloud:
+            self.skipTest("an upload to GeoServer Cloud is not measured")
+        path = f"workspaces/{WS}/datastores/{{0}}/featuretypes/{{0}}.json"
+        self.rest(
+            "put",
+            path.format("Live_boxes"),
+            json={"featureType": {"title": "Edited on the server"}},
+        )
+        layers = [box_layer(-180), box_layer(-90)]
+        layers[1].setName("Live new boxes")
+        QgsProject.instance().addMapLayers(layers)
+        self.added_to_qgis.extend(layers)
+        with answering({"workspace": WS, "with_style": False, "replace": True}):
+            self.dlg._publish_layers(layers)
+        self.assertIn("2 layer(s) published.", self.said())
+        for name, title in (
+            ("Live_boxes", "Edited on the server"),
+            ("Live_new_boxes", "Live new boxes"),
+        ):
+            answer = self.get(path.format(name))["featureType"]
+            self.assertEqual(answer["title"], title)
+
     # -- Server --------------------------------------------------------------
 
     def test_70_edit_the_contact(self):
