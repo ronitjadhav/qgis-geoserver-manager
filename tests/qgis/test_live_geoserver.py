@@ -893,17 +893,13 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(store["description"], "edited live")
         self.assertEqual(store["url"], DEM)
 
-    def test_64_reset_the_coverage_store(self):
-        self.dlg._reset_coverage_store(self.row("Coverage Stores", "dem"))
-        self.assertEqual(len(self.said()), 1)
-
     def add_coverage_store(self, name):
         store = {"name": name, "type": "GeoTIFF", "enabled": True, "url": DEM}
         store["workspace"] = {"name": WS}
         path = f"workspaces/{WS}/coveragestores.json"
         self.rest("post", path, json={"coverageStore": store})
 
-    def test_65_edit_and_delete_a_store_with_a_space(self):
+    def test_63a_edit_and_delete_a_store_with_a_space(self):
         # GeoServer Cloud answers "%20" in a path with a 400 (3.0.2) or a 500.
         path = f"workspaces/{WS}/coveragestores/my dem.json"
         self.add_coverage_store("my dem")
@@ -918,7 +914,7 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(len(self.said()), 1)
         self.assertTrue(self.gone(path))
 
-    def test_66_a_plus_sign_deletes_its_own_store(self):
+    def test_63b_a_plus_sign_deletes_its_own_store(self):
         # GeoServer reads "+" in a path as a space, so "a b" went instead.
         if self.dlg.gs_cloud:
             self.skipTest("GeoServer Cloud refuses a quoted sign in a path")
@@ -928,6 +924,10 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(len(self.said()), 1)
         self.assertFalse(self.gone(f"workspaces/{WS}/coveragestores/a%20b.json"))
         self.assertTrue(self.gone(f"workspaces/{WS}/coveragestores/a%2Bb.json"))
+
+    def test_64_reset_the_coverage_store(self):
+        self.dlg._reset_coverage_store(self.row("Coverage Stores", "dem"))
+        self.assertEqual(len(self.said()), 1)
 
     # -- Server --------------------------------------------------------------
 
