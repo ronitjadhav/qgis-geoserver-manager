@@ -158,10 +158,17 @@ class FakeForm:
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.refused = []
         FakeForm.opened.append(self)
 
     def exec(self):
         return QDialog.DialogCode.Accepted
+
+    def run(self, save, *context):
+        save(self, *context)
+
+    def refuse(self, text):
+        self.refused.append(text)
 
     def get_values(self):
         return dict(FakeForm.values)
@@ -498,15 +505,15 @@ class TestPush(MenuCase):
         self.assertIn("left as it is", text)
         self.assertEqual(level, Qgis.MessageLevel.Info)
 
-    def test_a_failing_upload_lands_in_the_message_bar(self):
+    def test_a_failing_upload_lands_in_the_form(self):
         def boom(*args):
             raise RuntimeError("HTTP 500: boom")
 
         self.dlg._push_qgis_style = boom
         self.push()
-        text, level = self.iface.bar.messages[-1]
-        self.assertIn("boom", text)
-        self.assertEqual(level, Qgis.MessageLevel.Critical)
+        (said,) = FakeForm.opened[0].refused
+        self.assertIn("boom", said)
+        self.assertEqual(self.iface.bar.messages, [])
 
     def test_a_cancelled_upload_says_the_style_may_still_change(self):
         # A Cancel on the save's waiting box once said nothing.
@@ -529,6 +536,18 @@ class TestPush(MenuCase):
                 )
             ],
         )
+        self.assertEqual(FakeForm.opened[0].refused, [])  # it can still land
+
+    def test_a_wait_stopped_before_the_upload_gives_the_form_back(self):
+        from geoserver_manager.toolbelt.rest import Abandoned
+
+        def cancel(*args):
+            raise Abandoned()
+
+        self.dlg._push_qgis_style = cancel
+        self.push()
+        self.assertEqual(len(FakeForm.opened[0].refused), 1)
+        self.assertEqual(self.iface.bar.messages, [])
 
     def test_a_name_that_changes_the_address_is_refused(self):
         # layers/topp:a#b.json once went out as layers/topp:a.

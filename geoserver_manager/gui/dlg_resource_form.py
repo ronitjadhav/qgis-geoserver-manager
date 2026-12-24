@@ -223,7 +223,7 @@ class ResourceFormDialog(QDialog):
         :param validate: validate(values), run on Save once the fields are
             filled: a ValueError keeps the form open with its message, and
             what was typed. For the checks a save would refuse (a name that
-            is taken): after the form closed, the input was lost.
+            is taken), before anything is sent.
         """
         super().__init__(parent)
         self.setWindowTitle(title)
@@ -893,6 +893,26 @@ class ResourceFormDialog(QDialog):
         finally:
             self.deleteLater()
 
+    def run(self, save, *context):
+        """Open the form, and call save(form, *context) on each Save.
+
+        `save` reads the form, so what it works out from the values is worked
+        out again on each try, and gives the form to _run_action (form=). When
+        the save is refused, the form opens again as it was left, with the
+        reason in it. A save that landed, in part or in full, ends it, and so
+        does one the user stopped waiting for: it can still land.
+        """
+        while self.exec() == QDialog.DialogCode.Accepted:
+            save(self, *context)
+            if self._validation_label.isHidden():
+                return
+            # Back in its place, which Qt forgets, and taller for the reason.
+            screen = self.screen().availableGeometry()
+            needed = min(self.needed_height(), screen.height())
+            self.resize(self.width(), max(self.height(), needed))
+            below = self.frameGeometry().bottom() - screen.bottom()
+            self.move(self.x(), max(self.y() - max(below, 0), screen.top()))
+
     def keyPressEvent(self, event):  # noqa: N802 (Qt's own spelling)
         if event.key() == Qt.Key.Key_Escape:
             self._on_cancel()
@@ -952,6 +972,11 @@ class ResourceFormDialog(QDialog):
             self.tr("Close")
         )
 
+    def refuse(self, text):
+        """Say in the form, in red, what is wrong; an empty text takes it back."""
+        self._validation_label.setText(text)
+        self._validation_label.setVisible(bool(text))
+
     def _on_accept(self):
         """Validate required fields before accepting."""
         self._validation_label.hide()
@@ -1004,8 +1029,7 @@ class ResourceFormDialog(QDialog):
                     text = self.tr("'{}' is required.")
                 if not pending:
                     text = text.format(field["label"])
-                self._validation_label.setText(text)
-                self._validation_label.show()
+                self.refuse(text)
                 return
 
         if self._validate is not None:
@@ -1014,7 +1038,6 @@ class ResourceFormDialog(QDialog):
             except Abandoned:
                 return  # the user stopped waiting: the form stays as it is
             except Exception as error:  # a refusal: say it, keep the input
-                self._validation_label.setText(str(error) or type(error).__name__)
-                self._validation_label.show()
+                self.refuse(str(error) or type(error).__name__)
                 return
         self.accept()

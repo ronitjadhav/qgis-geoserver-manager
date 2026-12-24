@@ -26,7 +26,7 @@ from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL
 from geoserver_manager.gui.tab_styles import StyleTabMixin
 from geoserver_manager.toolbelt.sld import SLD_1_0, SLD_1_1, layer_to_sld
-from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.sync_dialog import SyncDialog, refusal
 from tests.qgis.test_sld import point_layer
 
 start_app()
@@ -907,6 +907,12 @@ class TestLegendPreview(unittest.TestCase):
 
         form = ResourceFormDialog(title="t", fields=dlg._style_fields(False))
         dlg._load_legend(form, "population", None)
+        form.accept()  # a refused save opens it again, with the legend
+        captured["landed"](captured["work"](None))
+        self.assertNotIn("Asking", form.get_widget("legend").text())
+
+        form = ResourceFormDialog(title="t", fields=dlg._style_fields(False))
+        dlg._load_legend(form, "population", None)
         result = captured["work"](None)
         sip.delete(form)  # the C++ dialog is gone
         captured["landed"](result)  # must not raise
@@ -989,21 +995,21 @@ class TestRenameCopyAndUsage(unittest.TestCase):
         )
 
     def test_a_rename_onto_a_taken_name_stays_in_the_form_and_sends_nothing(self):
-        seen = {}
+        seen, errors = {}, []
 
         class Renaming(ResourceFormDialog):
             def exec(inner):
                 if seen:  # back in the editor after the refusal: give up
+                    errors.append(refusal(inner))
                     return QDialog.DialogCode.Rejected
                 inner.get_widget("name").setText("generic")
                 inner._on_accept()
                 seen["open"] = not inner.result()
                 seen["said"] = inner._validation_label.text()
+                inner.refuse("")
                 # Accepted anyway: the save checks the name again.
                 return QDialog.DialogCode.Accepted
 
-        errors = []
-        self.dlg.show_error_message = errors.append
         with patch.object(tab_styles, "ResourceFormDialog", Renaming):
             self.dlg._show_style_info(["population", GLOBAL])
         self.assertTrue(seen["open"])
@@ -1571,7 +1577,6 @@ class TestSavingAStyleDeletedMeanwhile(unittest.TestCase):
         dlg = SyncDialog()
         dlg.gs = FakeGS()
         errors = []
-        dlg.show_error_message = errors.append
         state = {"gone": False, "failed": False}
         definition = dlg.gs.get_style_definition
 
@@ -1596,6 +1601,7 @@ class TestSavingAStyleDeletedMeanwhile(unittest.TestCase):
             def exec(self):
                 shown.append(self)
                 if len(shown) > 1:  # back in the editor after the refusal: give up
+                    errors.append(refusal(self))
                     return QDialog.DialogCode.Rejected
                 self.get_widget("body").setText(SLD.replace("<UserStyle/>", EDITED))
                 return QDialog.DialogCode.Accepted
@@ -1702,7 +1708,7 @@ class TestRefusedStyleSaveReopens(unittest.TestCase):
         self.dlg._load_styles = lambda: None
         self.dlg._load_legend = lambda *args, **kwargs: None
         self.errors = []
-        self.dlg.show_error_message = self.errors.append
+        self.dlg.show_error_message = self.errors.append  # none: the form says it
 
     def test_an_edit_geoserver_refuses_comes_back_in_the_editor(self):
         def refuse(*args):
@@ -1717,11 +1723,12 @@ class TestRefusedStyleSaveReopens(unittest.TestCase):
                 if len(opened) == 1:
                     inner.get_widget("body").setText("<sld version='1.1.0'><x/></sld>")
                     return QDialog.DialogCode.Accepted
+                self.assertIn("no symbolizer", refusal(inner))
                 return QDialog.DialogCode.Rejected
 
         with patch.object(tab_styles, "ResourceFormDialog", Editing):
             self.dlg._show_style_info(["population", GLOBAL])
-        self.assertEqual(len(self.errors), 1)
+        self.assertEqual(self.errors, [])
         self.assertEqual(len(opened), 2)
         self.assertEqual(opened[1]["body"], "<sld version='1.1.0'><x/></sld>")
         self.assertEqual(opened[1]["name"], "population")
@@ -1772,11 +1779,12 @@ class TestRefusedStyleSaveReopens(unittest.TestCase):
                     inner.get_widget("name").setText("brand_new")
                     inner.get_widget("sld").setText("<sld/>")
                     return QDialog.DialogCode.Accepted
+                self.assertIn("Invalid style", refusal(inner))
                 return QDialog.DialogCode.Rejected
 
         with patch.object(tab_styles, "ResourceFormDialog", Filling):
             self.dlg._add_style()
-        self.assertEqual(len(self.errors), 1)
+        self.assertEqual(self.errors, [])
         self.assertEqual(len(opened), 2)
         self.assertEqual(opened[1]["name"], "brand_new")
         self.assertEqual(opened[1]["sld"], "<sld/>")

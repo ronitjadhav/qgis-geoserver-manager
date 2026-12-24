@@ -10,7 +10,6 @@ Used as a mixin for GeoServerMainDialog.
 from urllib.parse import quote
 
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QDialog
 
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog, as_typed
 from geoserver_manager.gui.scope import PENDING
@@ -444,9 +443,10 @@ class CascadedStoreTabMixin:
                 )
             ),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_cascaded_layer, ws_name, store_name, kind)
 
+    def _submit_cascaded_layer(self, dlg, ws_name, store_name, kind):
+        """Publish the remote layer the form picked."""
         values = dlg.get_values()
         native = values["native_name"]
         name = (values.get("name") or "").strip() or native.rsplit(":", 1)[-1]
@@ -457,6 +457,7 @@ class CascadedStoreTabMixin:
                 )
             ),
             translate("CascadedStoreTabMixin", "Failed to publish '{}'").format(native),
+            form=dlg,
         ):
             # No reload: none of this table's cells depends on the store's
             # layers, and one cost every workspace's two collections.
@@ -595,9 +596,10 @@ class CascadedStoreTabMixin:
             ok_label=translate("CascadedStoreTabMixin", "Create"),
             validate=self._form_check(self._check_new_cascaded_store),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_cascaded_store)
 
+    def _submit_new_cascaded_store(self, dlg):
+        """Create the cascaded store of the Add form."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(
@@ -606,6 +608,7 @@ class CascadedStoreTabMixin:
             translate(
                 "CascadedStoreTabMixin", "Failed to create cascaded store '{}'"
             ).format(values["name"]),
+            form=dlg,
         ):
             self.show_success_message(
                 translate(
@@ -780,8 +783,10 @@ class CascadedStoreTabMixin:
             values=before,
             parent=self,
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_cascaded_store, ws_name, name, kind, before)
+
+    def _submit_cascaded_store(self, dlg, ws_name, name, kind, before):
+        """Save the edit form; `before` is what the server had."""
         after = dlg.get_values()
         body = self._cascaded_store_changes(as_typed(before), after)
         if not body:
@@ -793,6 +798,7 @@ class CascadedStoreTabMixin:
             translate(
                 "CascadedStoreTabMixin", "Failed to save cascaded store '{}'"
             ).format(name),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("CascadedStoreTabMixin", "Cascaded store '{}' saved.").format(

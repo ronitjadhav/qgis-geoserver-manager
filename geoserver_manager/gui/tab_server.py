@@ -279,8 +279,10 @@ class ServerTabMixin:
         )
         if kind == "logging":
             self._add_log_button(dlg)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_server_section, row_data, kind, before)
+
+    def _submit_server_section(self, dlg, row_data, kind, before):
+        """Save one row's form; `before` is what the server had."""
         after = dlg.get_values()
         saved = []
         # A write: a Cancel on the waiting box says the PUT may still land,
@@ -293,6 +295,7 @@ class ServerTabMixin:
                     )
                 ),
                 translate("ServerTabMixin", "Failed to save '{}'").format(row_data[0]),
+                form=dlg,
             )
             and saved[0]
         ):

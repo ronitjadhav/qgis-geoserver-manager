@@ -17,7 +17,7 @@ from qgis.testing import start_app, unittest
 from geoserver_manager.gui import tab_gwc
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.tab_gwc import GwcTabMixin
-from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.sync_dialog import SyncDialog, refusal
 
 start_app()
 
@@ -543,16 +543,18 @@ class TestActions(unittest.TestCase):
         """Open topp:states, let another client change its cache, set the
         spinboxes in `fields`, then Save."""
         gs = self.gs
+        errors = []
 
         class Editing(ResourceFormDialog):
             def exec(inner):
+                if refusal(inner):  # back after the save: give up
+                    errors.append(refusal(inner))
+                    return QDialog.DialogCode.Rejected
                 meanwhile(gs)
                 for key, number in fields.items():
                     inner.get_widget(key).setValue(number)
                 return QDialog.DialogCode.Accepted
 
-        errors = []
-        self.dlg.show_error_message = errors.append
         with patch.object(tab_gwc, "ResourceFormDialog", Editing):
             self.dlg._show_gwc_layer_info(STATES_ROW)
         return errors

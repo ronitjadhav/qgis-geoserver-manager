@@ -10,7 +10,6 @@ import re
 
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QDialog
 
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL
@@ -307,8 +306,8 @@ class WorkspaceTabMixin:
         if not values["wms_own"]:
             if existed:
                 self._raw_rest("delete", path)
-            return
-        self._put_service_settings(
+            return existed
+        return self._put_service_settings(
             path,
             "wms",
             self._wms_payload(workspace_name, values),
@@ -335,7 +334,8 @@ class WorkspaceTabMixin:
         }
 
     def _put_service_settings(self, path, service, settings, untouched=None):
-        """PUT one service's settings of a workspace. Runs in a worker.
+        """PUT one service's settings of a workspace; False when none changed.
+        Runs in a worker.
 
         A partial PUT merges: GeoServer keeps every field this form does not
         model (watermark, buffers, metadata links, …), verified on 2.28.5,
@@ -354,7 +354,7 @@ class WorkspaceTabMixin:
                 if untouched.get(key) != value
             }
             if not edits:
-                return
+                return False
             if self._raw_rest("get", path, accept=(404,)).status_code == 404:
                 raise RuntimeError(
                     translate(
@@ -369,6 +369,7 @@ class WorkspaceTabMixin:
                 **edits,
             }
         self._raw_rest("put", path, json={service: settings})
+        return True
 
     # -- WFS, WCS and WMTS service settings -------------------------------------
 
@@ -486,8 +487,8 @@ class WorkspaceTabMixin:
         if not values[f"{service}_own"]:
             if existed:
                 self._raw_rest("delete", path)
-            return
-        self._put_service_settings(
+            return existed
+        return self._put_service_settings(
             path,
             service,
             self._service_payload(service, workspace_name, values),
@@ -670,9 +671,10 @@ class WorkspaceTabMixin:
             ok_label=translate("WorkspaceTabMixin", "Create"),
             validate=self._form_check(self._check_new_workspace),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_workspace)
 
+    def _submit_new_workspace(self, dlg):
+        """Create the workspace of the Add form."""
         values = dlg.get_values()
         warning = []
         if self._run_action(
@@ -682,6 +684,7 @@ class WorkspaceTabMixin:
             translate("WorkspaceTabMixin", "Failed to create workspace '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("WorkspaceTabMixin", "Workspace '{}' created.").format(
@@ -765,9 +768,21 @@ class WorkspaceTabMixin:
             )
             self._on_service_own_changed(dlg, service, box.isChecked())
         before = dlg.get_values()  # as the form gives it back untouched
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(
+            self._submit_workspace,
+            old_name,
+            is_default,
+            wms_settings,
+            services,
+            uri,
+            before,
+        )
 
+    def _submit_workspace(
+        self, dlg, old_name, is_default, wms_settings, services, uri, before
+    ):
+        """Save the edit form: `before` is what it gave back untouched, the
+        rest what the server had when it opened."""
         values = dlg.get_values()
         # The default's own box is locked and ticked: not a request to set it.
         values["set_default"] = values["set_default"] and not is_default
@@ -786,6 +801,7 @@ class WorkspaceTabMixin:
             translate("WorkspaceTabMixin", "Failed to update workspace '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("WorkspaceTabMixin", "Workspace '{}' saved.").format(
@@ -822,24 +838,31 @@ class WorkspaceTabMixin:
                 "Reload.",
             )
         uri_saved = False
+        # Whether anything landed before the request that fails.
+        saved = values.get("set_default") or any(
+            values[key] != (before or {}).get(key) for key in ("name", "isolated")
+        )
         try:
             if uri_changed:
                 # Emptied: back to GeoServer's own default, not left as it was.
                 self._put_namespace_uri(
                     name, uri or f"http://{name}", values["isolated"]
                 )
-                uri_saved = True
-            self._apply_wms_settings(name, values, had_wms, before)
+                uri_saved = saved = True
+            if self._apply_wms_settings(name, values, had_wms, before):
+                saved = True
             for service in OTHER_SERVICES:
-                if f"{service}_own" in values:
-                    self._apply_service_settings(
-                        service,
-                        name,
-                        values,
-                        (had_services or {}).get(service, False),
-                        before,
-                    )
+                if f"{service}_own" in values and self._apply_service_settings(
+                    service,
+                    name,
+                    values,
+                    (had_services or {}).get(service, False),
+                    before,
+                ):
+                    saved = True
         except Exception as error:
+            if not saved:
+                raise
             message = translate(
                 "WorkspaceTabMixin",
                 "Workspace '{}' saved, but its namespace or service settings "
