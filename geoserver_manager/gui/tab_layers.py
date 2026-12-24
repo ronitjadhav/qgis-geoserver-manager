@@ -76,6 +76,11 @@ _WMTS_READ = threading.Lock()
 # carries them verbatim: they decide which resource a row's actions talk to.
 VECTOR, RASTER, WMS, WMTS = "VECTOR", "RASTER", "WMS", "WMTS"
 
+# The layers being built, and QGIS's WFS setting before the first of them. Cancel
+# does not stop a build, so the next one can run beside it.
+_FRESH_LOCK = threading.Lock()
+_fresh = {"builds": 0, "stored": None}
+
 
 @contextmanager
 def _fresh_capabilities(base):
@@ -92,15 +97,21 @@ def _fresh_capabilities(base):
     ):
         cache.remove(QUrl(f"{base}/{request}"))
     settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
-    stored = settings.value(key)
-    settings.setValue(key, 0)
+    with _FRESH_LOCK:
+        if not _fresh["builds"]:
+            _fresh["stored"] = settings.value(key)
+            settings.setValue(key, 0)
+        _fresh["builds"] += 1
     try:
         yield
     finally:
-        if stored is None:
-            settings.remove(key)
-        elif str(stored) != "0":  # another thread is in here: it puts its own back
-            settings.setValue(key, stored)
+        with _FRESH_LOCK:
+            _fresh["builds"] -= 1
+            if not _fresh["builds"]:
+                if _fresh["stored"] is None:
+                    settings.remove(key)
+                else:
+                    settings.setValue(key, _fresh["stored"])
 
 
 # Every user-visible string in this file goes through translate() with this

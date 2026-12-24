@@ -3168,6 +3168,25 @@ class TestFreshCapabilities(unittest.TestCase):
                         self.assertEqual(len(asked), 1, asked)
                         self.assertEqual(settings.value(key), kept)
 
+    def test_a_cancelled_add_that_still_runs_leaves_the_setting_to_the_next(self):
+        """The first to end put QGIS's setting back under the other one, and
+        an unlucky order left it at 0 for good."""
+        settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+        self.addCleanup(settings.remove, key)
+        for kept in (None, 30):
+            with self.subTest(kept=kept):
+                if kept is not None:
+                    settings.setValue(key, kept)
+                cancelled, again = (
+                    tab_layers._fresh_capabilities("http://gs") for _ in range(2)
+                )
+                cancelled.__enter__()
+                again.__enter__()
+                cancelled.__exit__(None, None, None)
+                self.assertEqual(settings.value(key), 0)
+                again.__exit__(None, None, None)
+                self.assertEqual(settings.value(key), kept)
+
 
 class TestQualifiedWmts(unittest.TestCase):
     def test_the_qualified_name_is_asked_for_when_the_bare_one_is_not_there(self):
