@@ -25,7 +25,7 @@ from geoserver_manager.gui import tab_layers, tab_layers_publish
 from geoserver_manager.gui.dlg_main import GeoServerMainDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import FakePrefs, SyncDialog
+from tests.qgis.sync_dialog import FakePrefs, SyncDialog, refusal
 
 start_app()
 
@@ -3241,7 +3241,6 @@ class TestRefusedLayerEditReopens(unittest.TestCase):
         }
         dlg._load_layers = lambda: None
         errors = []
-        dlg.show_error_message = errors.append
         attempts = []
 
         def refuse(row, before, after):
@@ -3258,12 +3257,13 @@ class TestRefusedLayerEditReopens(unittest.TestCase):
                     inner.get_widget("title").setText("Roads, typed")
                     inner.get_widget("srs").setText("EPSG:999999")
                     return QDialog.DialogCode.Accepted
+                errors.append(refusal(inner))
                 return QDialog.DialogCode.Rejected  # the user gives up
 
         with patch.object(tab_layers, "ResourceFormDialog", Editing):
             dlg._show_layer_info(["roads", "topp", "VECTOR", "pg"])
         self.assertEqual(attempts, ["Roads, typed"])
-        self.assertEqual(len(errors), 1)
+        self.assertIn("calculating native bounds", errors[0])
         self.assertEqual(len(opened), 2)
         self.assertEqual(opened[1]["title"], "Roads, typed")  # as typed
         self.assertEqual(opened[1]["srs"], "EPSG:999999")

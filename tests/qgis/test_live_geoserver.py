@@ -112,7 +112,7 @@ def fill(form, values):
 
 
 class Forms:
-    """What the forms showed when they opened, and why one refused its Save."""
+    """What the forms showed when they opened, and why a Save was refused."""
 
     def __init__(self):
         self.shown = []
@@ -125,7 +125,8 @@ def answering(*answers, refused=None):
 
     An answer is a dict of values, a function of the form that returns one, or
     None to close the form without saving (a viewer). `refused` is the text
-    the form must refuse its Save with; any refusal is a failure otherwise.
+    the form must refuse its Save with, or open again with once GeoServer
+    refused it; any refusal is a failure otherwise.
     """
     queue = list(answers)
     forms = Forms()
@@ -133,8 +134,12 @@ def answering(*answers, refused=None):
     class Answering(dlg_resource_form.ResourceFormDialog):
         def exec(inner):
             forms.shown.append(inner.get_values())
+            if not inner._validation_label.isHidden():  # back after its save
+                forms.refused.append(inner._validation_label.text())
             if not queue:
-                raise AssertionError(f"an unexpected form: {inner.windowTitle()}")
+                raise AssertionError(
+                    f"an unexpected form: {inner.windowTitle()} {forms.refused}"
+                )
             answer = queue.pop(0)
             if answer is None:
                 return QDialog.DialogCode.Rejected
@@ -470,11 +475,12 @@ class TestLiveGeoServer(unittest.TestCase):
             "</ogc:PropertyIsEqualTo></ogc:Filter>",
         )
         with answering(
-            {"name": "live_refused", "workspace": WS, "sld": sld}, None
+            {"name": "live_refused", "workspace": WS, "sld": sld},
+            None,
+            refused="live_refused",
         ) as forms:
             self.dlg._add_style()
-        (error,) = [text for level, text in self.banners if level == "error"]
-        self.assertIn("live_refused", error)
+        self.assertEqual(self.said(), [])
         self.assertEqual(forms.shown[1]["sld"], sld.strip())
         self.assertEqual(forms.shown[1]["name"], "live_refused")
         self.assertTrue(self.gone(f"workspaces/{WS}/styles/live_refused.json"))
@@ -672,10 +678,11 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_39b_a_sql_geoserver_cannot_run_is_put_back(self):
         # The refusal brings the form back with the typed query; the user
         # gives up (the second answer).
-        with answering({"sql": "SELECT nope FROM nowhere"}, None) as forms:
+        with answering(
+            {"sql": "SELECT nope FROM nowhere"}, None, refused="previous one"
+        ) as forms:
             self.dlg._show_layer_info(self.row("Layers", "live_view"))
-        (error,) = [text for level, text in self.banners if level == "error"]
-        self.assertIn("previous one", error)
+        self.assertEqual(self.said(), [])
         self.assertEqual(forms.shown[1]["sql"], "SELECT nope FROM nowhere")
         # The layer still reads, with the SQL it had.
         self.assertIn("extra", self.features()[0]["properties"])
@@ -760,6 +767,29 @@ class TestLiveGeoServer(unittest.TestCase):
         xml = self.gwc_xml()
         self.assertIn("<expireCache>60</expireCache>", xml)
         self.assertIn("<int>2</int>", xml)  # metaWidthHeight
+
+    def test_50b_a_refused_cache_edit_is_corrected_in_its_form(self):
+        # GeoWebCache answers an unfinished regular expression with a 500
+        # (2.28.5). The rest of the form is not typed again.
+        broken = (
+            "<regexParameterFilter><key>CQL_FILTER</key><defaultValue/>"
+            "<regex>name = '[a-z</regex></regexParameterFilter>"
+        )
+        with answering(
+            lambda form: {
+                "filters": form.get_values()["filters"] + broken,
+                "expire_cache": 90,
+            },
+            lambda form: {
+                "filters": form.get_values()["filters"].replace("[a-z", "[a-z]+'")
+            },
+            refused="character class",
+        ):
+            self.dlg._show_gwc_layer_info(self.row("Tile Cache", LAYER))
+        self.assertEqual(len(self.said()), 1)
+        xml = self.gwc_xml()
+        self.assertIn("[a-z]+", xml)
+        self.assertIn("<expireCache>90</expireCache>", xml)
 
     def test_51_seed_the_layer(self):
         with answering(

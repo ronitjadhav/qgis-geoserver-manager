@@ -9,7 +9,6 @@ Used as a mixin for GeoServerMainDialog.
 from urllib.parse import quote
 
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QDialog
 
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import PENDING
@@ -677,9 +676,10 @@ class DatastoreTabMixin:
             validate=self._form_check(self._check_new_datastore),
         )
         self._wire_type_combo(dlg)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_datastore)
 
+    def _submit_new_datastore(self, dlg):
+        """Create the datastore of the Add form."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(
@@ -688,6 +688,7 @@ class DatastoreTabMixin:
             translate("DatastoreTabMixin", "Failed to create datastore '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("DatastoreTabMixin", "Datastore '{}' created.").format(
@@ -1252,9 +1253,10 @@ class DatastoreTabMixin:
         else:
             self._show_generic_editor(dlg, ds_type)
         before = dlg.get_values()  # as the form gives it back untouched
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_datastore, ds_name, before)
 
+    def _submit_datastore(self, dlg, ds_name, before):
+        """Save the edit form; `before` is what it gave back untouched."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(
@@ -1263,6 +1265,7 @@ class DatastoreTabMixin:
             translate("DatastoreTabMixin", "Failed to update datastore '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("DatastoreTabMixin", "Datastore '{}' saved.").format(
