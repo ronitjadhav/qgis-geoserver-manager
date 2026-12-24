@@ -11,6 +11,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   of a store.
 - **Fixed.** A form grows when a choice shows more fields, such as the type of a
   datastore. They were below its lower edge.
+- **Fixed.** The **Style** column of a new layer group shows the style. It was a
+  few letters wide after you added a layer.
 - **Changed.** The editors for a SQL view, for a pasted style and for the
   parameter filters of a tile cache use the height of the form. They stopped at
   a few lines, however large the form was.

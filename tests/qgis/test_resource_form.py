@@ -18,6 +18,7 @@ from qgis.testing import start_app, unittest
 
 # project
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
+from geoserver_manager.gui.list_table import ListTable
 
 start_app()
 
@@ -457,6 +458,30 @@ class TestListValues(unittest.TestCase):
         dlg.get_widget("user").setText(" admin ")
         dlg.get_widget("password").setText(" s3cret ")
         self.assertEqual(dlg.get_values(), {"user": "admin", "password": " s3cret "})
+
+
+class TestTableColumns(unittest.TestCase):
+    def test_a_row_added_on_screen_shows_its_cells(self):
+        """The Style column of a layer group showed "(…" after an Add: Qt had
+        measured it before the cell had its widget."""
+        table = ListTable(
+            [
+                {"label": "Layer or group"},
+                {"label": "Style", "type": "combo", "options": ["line"]},
+                {"label": "Zoom", "type": "spin"},
+            ],
+            ["sf:roads"],
+        )
+        table.resize(500, 300)
+        table.show()
+        table.picker.setCurrentText("sf:roads")
+        table.add_button.click()
+        for column in (1, 2):
+            cell = table.table.cellWidget(0, column)
+            self.assertGreaterEqual(
+                table.table.columnWidth(column), cell.sizeHint().width()
+            )
+        self.assertEqual(table.rows(), [["sf:roads", "", None]])
 
 
 class TestKeysAndWheel(unittest.TestCase):
