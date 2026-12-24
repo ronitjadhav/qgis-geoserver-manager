@@ -773,10 +773,11 @@ class TestConnection(unittest.TestCase):
         self.assertEqual(dlg.lbl_status.text(), "Not connected")
 
     def test_a_refresh_does_not_wait_for_requests_that_hang(self):
-        # On a line that died they hold all eight slots for 120 s.
+        # On a line that died they hold all eight slots for 120 s. On a slow
+        # server each Refresh added eight more: it must not, there.
         dlg = connected_dialog(self)
         self.addCleanup(dlg.close)
-        release, held, results, new = threading.Event(), [], [], []
+        release, held, results = threading.Event(), [], []
 
         def hang(item):
             held.append(item)
@@ -789,12 +790,20 @@ class TestConnection(unittest.TestCase):
         self.addCleanup(lost.join)
         self.addCleanup(release.set)
         settle(lambda: len(held) == 8)
-        dlg.refresh_ui()
-        settle(lambda: dlg.gs is not None and dlg._task is None, timeout=5)
-        load = threading.Thread(target=lambda: new.extend(dlg._fan_out(str, [1])))
-        load.start()
-        load.join(2)
-        self.assertEqual(new, [("1", None)])
+
+        def refreshed():
+            new = []
+            dlg.refresh_ui()
+            settle(lambda: dlg.gs is not None and dlg._task is None, timeout=5)
+            load = threading.Thread(target=lambda: new.extend(dlg._fan_out(str, [1])))
+            load.start()
+            self.addCleanup(load.join)
+            load.join(0.5)
+            return new
+
+        self.assertEqual(refreshed(), [])
+        dlg_main._REQUEST_SLOTS.last_move -= 11  # none came back since: it died
+        self.assertEqual(refreshed(), [("1", None)])
         release.set()
         lost.join()
         self.assertEqual(len(results), 8)  # each gave its own slot back
