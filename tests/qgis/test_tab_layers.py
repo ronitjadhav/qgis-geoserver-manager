@@ -12,11 +12,20 @@ Usage from the repo root folder:
 """
 
 # standard library
+import re
 import shutil
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsProject,
+    QgsRectangle,
+    QgsSettings,
+)
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -809,6 +818,73 @@ class TestAddToQgis(unittest.TestCase):
             dlg._server_layer("WFS", "topp:roads", "roads")
         self.assertEqual(len(built), 1)
         self.assertIn("typename='topp:roads'", built[0][0])
+
+    def test_a_wms_layer_asks_for_images_in_the_projects_crs(self):
+        """They always came in EPSG:4326, and QGIS warped them: labels were
+        squeezed and thin lines broke in every other project. In some CRSs a
+        layer was then added without an error, and its map was empty, turned
+        or cut: those keep EPSG:4326."""
+
+        class Accepting(ResourceFormDialog):
+            def exec(self):
+                self.set_values({"protocol": "WMS"})
+                return QDialog.DialogCode.Accepted
+
+        class Layer:
+            def __init__(self, uri, title, provider):
+                self.crs = uri.partition("&")[0]
+                self.extent = lambda: QgsRectangle(*box)  # WGS 84
+
+            def isValid(self):  # noqa: N802
+                return True
+
+        def raw_rest(method, path, params):
+            asked.append((method, path, params["request"], params["crs"]))
+            if params["crs"] == "EPSG:2056":
+                raise RuntimeError("HTTP 400: no answer that helps")
+            if params["crs"] == "EPSG:6933":  # listed in the capabilities
+                return SimpleNamespace(
+                    text='<ServiceException code="InvalidCRS" locator="crs">'
+                )
+            return SimpleNamespace(text='<ServiceException code="LayerNotDefined">')
+
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(self.BASE, credentials=("", ""))
+        endpoints = SimpleNamespace(workspace_wms="/{}/wms".format)
+        dlg.gs = SimpleNamespace(ows_service=SimpleNamespace(ows_endpoints=endpoints))
+        dlg._raw_rest = raw_rest
+        added, asked = [], []
+        france, world = (-5, 41, 10, 52), (-180, -90, 180, 83)
+        with (
+            patch.object(tab_layers, "ResourceFormDialog", Accepting),
+            patch.object(tab_layers, "QgsRasterLayer", Layer),
+            patch.object(project, "addMapLayer", added.append),
+        ):
+            for crs, box, wanted, question in (
+                ("EPSG:2154", france, "EPSG:2154", True),
+                ("EPSG:3857", world, "EPSG:3857", True),
+                ("EPSG:31467", france, "EPSG:31467", True),  # northing first
+                ("EPSG:32631", france, "EPSG:32631", True),
+                ("EPSG:32631", world, "EPSG:4326", False),  # cut at 45 degrees
+                ("EPSG:2053", (28, -33, 30, -22), "EPSG:4326", False),  # turned
+                ("EPSG:6933", world, "EPSG:4326", True),  # empty
+                ("EPSG:2056", france, "EPSG:4326", True),
+                ("EPSG:4258", france, "EPSG:4326", False),
+                ("ESRI:54030", world, "EPSG:4326", False),
+                ("", france, "EPSG:4326", False),
+            ):
+                with self.subTest(crs=crs, box=box):
+                    asked.clear()
+                    project.setCrs(QgsCoordinateReferenceSystem(crs))
+                    dlg._add_layer_to_qgis(["dem", "topp", "RASTER", "dem", ""])
+                    self.assertEqual(added.pop().crs, f"crs={wanted}")
+                    self.assertEqual(
+                        asked, [("get", "/topp/wms", "GetMap", crs)] * question
+                    )
+            preview = dlg._server_layer("WMS", "topp:dem", "dem")
+        self.assertEqual(preview.crs, "crs=EPSG:4326")
 
     def test_an_invalid_layer_gives_the_providers_reason_as_text(self):
         """The layer's own error is HTML: its <p> blocks pushed the reason
@@ -3095,6 +3171,124 @@ class TestDimensions(unittest.TestCase):
         (_get, (method, body)) = sent
         keys = [e["@key"] for e in body["featureType"]["metadata"]["entry"]]
         self.assertEqual(keys, ["cachingEnabled", "time", "elevation"])
+
+
+class TestFreshCapabilities(unittest.TestCase):
+    def test_every_add_reads_the_capabilities_again(self):
+        """QGIS kept them, WMTS for a day and WFS for a minute: a layer that
+        was published after the first add could not be added."""
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                asked.append(self.path)
+                body = b'<WMS_Capabilities version="1.3.0"/>'
+                self.send_response(200)
+                self.send_header("Content-Type", "text/xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(
+            f"http://127.0.0.1:{server.server_port}/geoserver/", credentials=("", "")
+        )
+        dlg._refuse_foreign_wfs = lambda workspace, url: None
+        settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+        self.addCleanup(settings.remove, key)
+        for kept in (None, 30):
+            if kept is not None:
+                settings.setValue(key, kept)
+            for protocol in tab_layers.PROTOCOLS:
+                for name in ("w s:one", "w s:two"):
+                    with self.subTest(protocol=protocol, name=name, kept=kept):
+                        asked.clear()
+                        dlg._server_layer(protocol, name, name)
+                        self.assertEqual(len(asked), 1, asked)
+                        self.assertEqual(settings.value(key), kept)
+
+    def test_a_cancelled_add_that_still_runs_leaves_the_setting_to_the_next(self):
+        """The first to end put QGIS's setting back under the other one, and
+        an unlucky order left it at 0 for good."""
+        settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+        self.addCleanup(settings.remove, key)
+        for kept in (None, 30):
+            with self.subTest(kept=kept):
+                if kept is not None:
+                    settings.setValue(key, kept)
+                cancelled, again = (
+                    tab_layers._fresh_capabilities("http://gs") for _ in range(2)
+                )
+                cancelled.__enter__()
+                again.__enter__()
+                cancelled.__exit__(None, None, None)
+                self.assertEqual(settings.value(key), 0)
+                again.__exit__(None, None, None)
+                self.assertEqual(settings.value(key), kept)
+
+
+class TestTilesOffered(unittest.TestCase):
+    """QGIS calls a layer valid that asks for tiles nobody has, and draws
+    nothing: "added to the project", and an empty map."""
+
+    PNG, JPEG = "image/png", "image/jpeg"
+    MVT = "application/vnd.mapbox-vector-tile"
+
+    def ask(self, formats, grids, project="EPSG:4326"):
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(url="http://gs/geoserver")
+        dlg._gwc_layer_detail = lambda name: {
+            "name": name,
+            "mimeFormats": formats,
+            "gridSubsets": [{"gridSetName": grid} for grid in grids],
+        }
+        crs = QgsCoordinateReferenceSystem(project)
+        with patch.object(tab_layers, "QgsRasterLayer") as layer:
+            dlg._server_layer("WMTS", "topp:states", "states", crs)
+        uri = layer.call_args.args[0]
+        return tuple(
+            re.search(f"(?:^|&){key}=([^&]*)", uri).group(1)
+            for key in ("format", "tileMatrixSet")
+        )
+
+    def test_the_format_and_the_grid_are_ones_the_tile_cache_has(self):
+        png, jpeg, mvt = self.PNG, self.JPEG, self.MVT
+        web, wgs, swiss = "EPSG:900913", "EPSG:4326", "EPSG:2056"
+        for formats, grids, project, asked in (
+            ([jpeg, png], [wgs, web], wgs, (png, web)),
+            ([jpeg], [wgs, web], wgs, (jpeg, web)),
+            ([mvt, jpeg], [wgs], wgs, (jpeg, wgs)),
+            ([png], [swiss], wgs, (png, swiss)),
+            # The project's own grid is drawn as it is, any other one warped.
+            ([png], [wgs, web, swiss], swiss, (png, swiss)),
+            ([png], [wgs, web], swiss, (png, web)),
+            ([], [], wgs, (png, web)),
+        ):
+            with self.subTest(formats=formats, grids=grids, project=project):
+                self.assertEqual(self.ask(formats, grids, project), asked)
+
+    def test_a_tile_cache_without_images_is_refused(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.ask([self.MVT], ["EPSG:900913"])
+        self.assertIn(self.MVT, str(caught.exception))
+        self.assertIn("WMS", str(caught.exception))
+
+    def test_a_tile_cache_nobody_may_read_is_asked_for_the_usual(self):
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(url="http://gs/geoserver")
+        dlg._gwc_layer_detail = lambda name: 1 / 0  # or a 403
+        with patch.object(tab_layers, "QgsRasterLayer") as layer:
+            dlg._server_layer("WMTS", "topp:states", "states")
+        uri = layer.call_args.args[0]
+        self.assertIn("format=image/png&", uri)
+        self.assertIn("&tileMatrixSet=EPSG:900913&", uri)
 
 
 class TestQualifiedWmts(unittest.TestCase):

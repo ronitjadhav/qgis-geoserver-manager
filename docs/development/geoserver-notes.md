@@ -240,10 +240,37 @@ carries a `TODO(#1)` comment at the call site.
   embedded preview's WMS layer likewise reads its extent from the capabilities, in the
   URI's EPSG:4326. So no resource GET is needed for its bounds, nor a group GET for a
   layer group's. Spearfish, stored in EPSG:26713, comes back as its lon/lat box.
-- **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913`) and *no*
+- **Add to QGIS as WMS**: the images come in the project's CRS where GeoServer draws them
+  right there (`_draws_in()`). In EPSG:4326, as before, QGIS warped each one: in an
+  EPSG:3857 project the labels were squeezed and thin lines broke. Three cases keep
+  EPSG:4326. In them the layer is valid, and its map is wrong. Every projected EPSG code
+  was compared, on 2.28.5 and 3.0.2.
+  - GeoServer lists codes that it cannot decode, such as EPSG:6933 and EPSG:6247. QGIS
+    then shows nothing. A GetMap without a layer tells in 2 ms: its exception is
+    `InvalidCRS`, or `LayerNotDefined` for a good code.
+  - QGIS turns the map of a CRS that counts to the west or the south, such as EPSG:2053.
+  - GeoServer cuts a transverse Mercator map 45 degrees from the central meridian. So a
+    layer more than 30 degrees outside the CRS's area of use stays in EPSG:4326.
+
+  This misses four old grids. GeoServer draws EPSG:2066, 3407, 24100 and 24370 between 18
+  and 46 km too far north.
+
+  A code the capabilities do not list works too: GeoServer drew EPSG:2154 for a workspace
+  limited to 4326 and 3857 (2.28.5). The two previews keep EPSG:4326, because they read
+  the extent in it.
+- **QGIS keeps a service's capabilities.** WMS and WMTS ones stay on disk for a day.
+  WFS ones stay in memory for a minute. 3.40, 3.44, 4.0 and 4.2 all do this. A layer
+  published after the first *Add to QGIS* of its workspace was then "not found".
+  `_fresh_capabilities()` drops the three documents of the service. It also turns off
+  the WFS memory while a layer is built.
+- **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913` first) and *no*
   `crs=`. With `crs=EPSG:4326` beside it, QGIS accepted the layer, reported it as 4326
   and reprojected every tile on the fly (measured against the sandbox). Without it,
-  the layer takes the tile matrix's own CRS.
+  the layer takes the tile matrix's own CRS. QGIS calls a layer valid when the image
+  format or the gridset is not one of its own (a JPEG-only cache, a layer without
+  `EPSG:900913`). GeoServer then refuses each tile with a 400, and the map stays empty.
+  GeoServer Cloud caches a raster as JPEG only. So `_tiles_offered()` reads the tile
+  layer first (measured on 2.28.5, Cloud 3.0.2 and QGIS 3.44).
 - **Add to QGIS goes through the workspace's own service** (measured on 2.28.5 /
   QGIS 3.44). An isolated workspace's layers are in no global capabilities. On
   `{base}/ows` and `{base}/gwc/service/wmts`, its WMS and WMTS layers were invalid
