@@ -592,10 +592,11 @@ class LayerPublishMixin:
                     )
                 )
             text = " ".join(parts)
-            self.show_warning_message(text)
             if stopped:
                 # The dialog may be closed by now: the log is what is seen.
                 self.log(text, log_level=Qgis.MessageLevel.Warning)
+            if not sip.isdeleted(self):  # unloaded during an export
+                self.show_warning_message(text)
 
         def next_layer():
             # A layer the project deleted meanwhile: its wrapper raises on any call.

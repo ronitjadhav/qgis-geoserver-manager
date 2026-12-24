@@ -1010,8 +1010,9 @@ class TestPublishQgisRaster(RasterFixture):
         import tempfile
 
         self.add_layer("dem", "dem.img", driver="HFA")
-        on_the_box(self, press_cancel)
+        closed = on_the_box(self, press_cancel)
         self.assertIsNone(self.publish())
+        self.assertEqual(len(closed), 1)
         self.assertEqual(self.puts(), [])
         self.assertEqual(self.errors, [])
         self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])

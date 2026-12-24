@@ -13,6 +13,7 @@ Usage from the repo root folder:
 
 import shutil
 import tempfile
+import threading
 import time
 from pathlib import Path
 from unittest.mock import patch
@@ -61,7 +62,9 @@ def events_during(action):
 
 
 def on_the_box(test, act):
-    """Make every export last until it is cancelled; act(box) once its box shows."""
+    """Make every export last until it is cancelled; act(box) once its box shows.
+    Returns a list that gets an entry when a writer has closed its file."""
+    closed = []
 
     def endless(task):
         steps = 0
@@ -69,6 +72,8 @@ def on_the_box(test, act):
             steps += 1
             task.setProgress(steps % 100)
             time.sleep(0.01)
+        time.sleep(0.05)
+        closed.append(task)
         return False
 
     for kind in (QgsVectorFileWriterTask, QgsRasterFileWriterTask):
@@ -87,6 +92,7 @@ def on_the_box(test, act):
     timer.timeout.connect(look)
     timer.start(10)
     test.addCleanup(timer.stop)
+    return closed
 
 
 def press_cancel(box):
@@ -222,9 +228,10 @@ class TestWhileItWrites(unittest.TestCase):
             seen.append((box.labelText(), box.windowModality()))
             press_cancel(box)
 
-        on_the_box(self, cancel)
+        closed = on_the_box(self, cancel)
         with self.assertRaises(Abandoned):
             self.export()
+        self.assertEqual(len(closed), 1)  # the caller removes the folder now
         # Modal for all of QGIS: nothing can change the layer meanwhile.
         self.assertEqual(seen, [("Exporting…", Qt.WindowModality.ApplicationModal)])
         self.assertIsNone(QApplication.activeModalWidget())
@@ -234,6 +241,21 @@ class TestWhileItWrites(unittest.TestCase):
         dialog = QWidget()
         on_the_box(self, lambda box: sip.delete(dialog))
         with self.assertRaises(Abandoned):
+            self.export(parent=dialog)
+
+    def test_a_file_that_is_ready_after_an_unload_is_not_used(self):
+        """Its upload began in a dialog that was gone, and the file stayed."""
+        dialog, unloaded = QWidget(), threading.Event()
+
+        def unload(_box):
+            sip.delete(dialog)
+            unloaded.set()
+
+        on_the_box(self, unload)
+        with (
+            patch("qgis.core.QgsVectorFileWriterTask.run", lambda _: unloaded.wait(5)),
+            self.assertRaises(Abandoned),
+        ):
             self.export(parent=dialog)
 
 

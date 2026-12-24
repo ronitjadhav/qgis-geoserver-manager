@@ -1339,6 +1339,24 @@ class TestBatchPublish(unittest.TestCase):
         self.assertIn("Not started: b, c.", self.warnings[-1])
         self.assertEqual(self.errors, [])
 
+    def test_unloaded_during_an_export_the_summary_is_in_the_log(self):
+        """The message bar was gone, and its error came before the log entry."""
+        from qgis.PyQt import sip
+
+        from geoserver_manager.toolbelt.rest import Abandoned
+
+        logs = []
+        self.dlg.log = lambda text, **kwargs: logs.append(text)
+        del self.dlg.show_warning_message  # the dialog's own
+
+        def unload(*_args, **_kwargs):
+            sip.delete(self.dlg)
+            raise Abandoned
+
+        self.dlg._publish_qgis_layer = unload
+        self.dlg._publish_layers(self.layers)
+        self.assertEqual(logs, ["Published: -. Not started: a, b, c."])
+
     def test_a_layer_renamed_before_its_turn_keeps_the_name_the_form_listed(self):
         """Its turn read the live name: renamed "a" mid-batch, with Replace,
         it overwrote the layer the batch had just published."""
@@ -2476,12 +2494,13 @@ class TestPublishQgisLayer(unittest.TestCase):
         from tests.qgis.test_qgis_export import on_the_box, press_cancel
 
         self.add_layer()
-        on_the_box(self, press_cancel)
+        closed = on_the_box(self, press_cancel)
         self.assertIsNone(
             self.dlg._run_action(
                 lambda: self.dlg._publish_qgis_layer(self.values()), "Failed"
             )
         )
+        self.assertEqual(len(closed), 1)
         self.assertEqual(self.sent("PUT"), [])
         self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
 
