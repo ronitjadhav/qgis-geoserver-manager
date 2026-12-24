@@ -873,6 +873,22 @@ class LayerGroupTabMixin:
                 )
             ),
         )
+
+        def offer(label):
+            """The layers, groups and styles that a group in this workspace takes."""
+            workspace_name, styles, problem = scope(label), style_names, ""
+            try:
+                if workspace_name:
+                    styles = self._wait_for(lambda: self._style_choices(workspace_name))
+            except Exception as error:
+                problem = self._error_text(error)
+            dlg.refuse(problem)
+            dlg.get_widget("layers").offer(
+                self._same_workspace(workspace_name, layer_names + group_names),
+                {1: ["", *styles]},
+            )
+
+        dlg.on_value_changed("workspace", offer)
         self._wire_group_form(dlg)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return

@@ -921,6 +921,37 @@ class TestWfsForm(unittest.TestCase):
         self.assertEqual(values["raw_params"]["user"], "u")
 
 
+class TestTheNextFormStartsThere(unittest.TestCase):
+    def test_the_workspace_of_the_last_form_saved_is_the_next_ones(self):
+        """Every form started on the first workspace of the server."""
+        dlg = SyncDialog()
+        names = ["cite", "sf", "topp"]
+
+        def starts_on():
+            return [
+                ResourceFormDialog(title="t", fields=fields(names)).get_values()[
+                    "workspace"
+                ]
+                for fields in (
+                    dlg._datastore_fields,
+                    dlg._coverage_store_fields,
+                    dlg._cascaded_store_fields,
+                    dlg._publish_fields,
+                )
+            ]
+
+        check = dlg._form_check(lambda values: None)
+        self.assertEqual(starts_on(), ["cite"] * 4)
+        check({"workspace": "topp"})
+        self.assertEqual(starts_on(), ["topp"] * 4)
+        # A global style, or a form without a workspace, says nothing of it.
+        check({"workspace": "(global)"})
+        check({"name": "g"})
+        self.assertEqual(starts_on(), ["topp"] * 4)
+        names.remove("topp")  # deleted, or another server
+        self.assertEqual(starts_on(), ["cite"] * 4)
+
+
 class TestStoreReachAndReset(unittest.TestCase):
     """A saved store is checked at once, and can be reset."""
 

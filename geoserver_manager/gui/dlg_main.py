@@ -274,6 +274,7 @@ class GeoServerMainDialog(
         self.gs_connection = None  # what self.gs is built from, see _build_client
         self.gs_restricted = False  # the account administers only part of it
         self.gs_cloud = False  # GeoServer Cloud: a few answers differ
+        self._last_workspace = None  # of the last form saved, for the next one
         self._untested_warned = set()  # (url, version) said to be untested
         self._status_kind = "neutral"  # re-applied when the theme changes
 
@@ -2317,6 +2318,9 @@ class GeoServerMainDialog(
                 ):
                     raise
                 raise ValueError(self._error_text(error)) from error
+            self._last_workspace = (
+                scope(values.get("workspace")) or self._last_workspace
+            )
 
         return validate
 

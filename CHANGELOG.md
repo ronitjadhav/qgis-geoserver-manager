@@ -2,6 +2,15 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Changed.** **Create a Layer Group** offers the layers, groups and styles
+  that the chosen workspace can hold. It offered the layers of every
+  workspace, and none of the workspace's own styles.
+- **Changed.** **Upload a Style** suggests the name of the file or the layer.
+- **Changed.** A form that adds a store or publishes a layer starts in the
+  workspace of the last form you saved.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

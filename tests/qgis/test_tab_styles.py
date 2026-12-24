@@ -585,6 +585,31 @@ class TestStyleFromQgisLayer(unittest.TestCase):
         self.assertIs(dlg.get_widget("qgis_layer").currentLayer(), self.layer)
         self.assertIn("qgis_layer", dlg._hidden_keys)  # until that source is picked
 
+    def test_the_file_or_the_layer_gives_the_name_until_one_is_typed(self):
+        """The form asked for a name that the file, or the layer, already has."""
+        rivers = point_layer("Rivières (2024)", colour="#0000ff")
+        QgsProject.instance().addMapLayer(rivers)
+        with patch.object(tab_styles, "ResourceFormDialog", Recording):
+            self.dlg._add_style()
+        form = Recording.opened[-1]
+        name, picker = form.get_widget("name"), form.get_widget("qgis_layer")
+        self.assertEqual(name.text(), "")
+        picker.setLayer(self.layer)
+        form.set_values({"source": "From a QGIS layer"})
+        self.assertEqual(name.text(), "towns")
+        picker.setLayer(rivers)
+        self.assertEqual(name.text(), "Rivieres_2024")
+        form.set_values({"source": "From file"})
+        form.get_widget("file").setFilePath("/tmp/main roads.sld")
+        self.assertEqual(name.text(), "main_roads")
+        name.setText("mine")
+        form.get_widget("file").setFilePath("/tmp/other.sld")
+        form.set_values({"source": "From a QGIS layer"})
+        self.assertEqual(name.text(), "mine")
+        name.clear()  # emptied: suggested again
+        picker.setLayer(self.layer)
+        self.assertEqual(name.text(), "towns")
+
     def test_picking_the_qgis_source_reveals_only_that_field(self):
         dlg = ResourceFormDialog(title="t", fields=self.dlg._upload_fields(["topp"]))
         self.dlg._on_style_source_changed(dlg, "From a QGIS layer")

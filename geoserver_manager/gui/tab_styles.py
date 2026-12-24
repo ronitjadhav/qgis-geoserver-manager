@@ -21,6 +21,7 @@ from qgis.PyQt.QtWidgets import QDialog, QFileDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL, PENDING, global_label, scope
 from geoserver_manager.toolbelt.payload import unwrap
+from geoserver_manager.toolbelt.qgis_export import geoserver_name
 from geoserver_manager.toolbelt.rest import ows_exception, summarise_body
 from geoserver_manager.toolbelt.sld import (
     SLD_1_0,
@@ -854,6 +855,24 @@ class StyleTabMixin:
             ok_label=translate("StyleTabMixin", "Upload"),
             validate=self._form_check(self._check_new_style),
         )
+        name, picker = dlg.get_widget("name"), dlg.get_widget("qgis_layer")
+        suggested = [""]
+
+        def suggest(text):
+            """The file's or the layer's own name, until one is typed."""
+            if text and name.text().strip() in ("", suggested[0]):
+                suggested[0] = geoserver_name(text)
+                name.setText(suggested[0])
+
+        def source_picked(source):
+            if source == _SOURCE_QGIS:
+                suggest(picker.currentText())
+
+        dlg.get_widget("file").fileChanged.connect(
+            lambda path: suggest(Path(path).stem)
+        )
+        picker.currentTextChanged.connect(suggest)
+        dlg.on_value_changed("source", source_picked)
         dlg.on_value_changed(
             "source", lambda source: self._on_style_source_changed(dlg, source)
         )
