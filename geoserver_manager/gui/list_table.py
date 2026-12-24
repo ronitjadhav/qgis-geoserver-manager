@@ -151,6 +151,15 @@ class ListTable(QWidget):
         button.clicked.connect(slot)
         return button
 
+    def offer(self, choices, options):
+        """Replace what the picker offers, and the options of a new row's cells,
+        by column. The rows stay as they are."""
+        self.picker.clear()
+        self.picker.addItems(list(choices))
+        self.picker.setCurrentIndex(-1)
+        for column, values in options.items():
+            self._columns[column]["options"] = values
+
     # -- Rows ----------------------------------------------------------------
 
     def set_rows(self, rows):

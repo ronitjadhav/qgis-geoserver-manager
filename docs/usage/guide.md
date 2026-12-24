@@ -54,7 +54,9 @@ recursively: a workspace takes its stores, layers and styles with it.
 
 ## Workspaces
 
-A workspace groups stores, layers and styles, like a folder.
+A workspace groups stores, layers and styles, like a folder. A form that adds
+a store or publishes a layer starts in the workspace of the last form you
+saved.
 
 ```{figure} ../static/screenshots/workspaces.png
 :alt: The Workspaces tab, listing the server's workspaces
@@ -343,8 +345,10 @@ A layer group publishes several layers as one.
 
 **Create a Layer Group:** give it a name, a title, an abstract and a mode.
 Then add the layers on the **Layers** tab: pick one (or type its name) and
-click the plus. Each row has a style picker; a blank one keeps the layer's
-own default. The arrows move the selected row up or down. A row can also
+click the plus. For a group in a workspace, the lists offer only what it can
+hold. These are the layers, groups and styles of that workspace, and the
+global groups and styles. Each row has a style picker; a blank one keeps the
+layer's own default. The arrows move the selected row up or down. A row can also
 name another group, to nest it. GeoServer works out the bounds. An **Earth
 Observation Tree** also needs a root layer and its style (the default style
 of the layer when left blank).
@@ -405,6 +409,8 @@ layer. Two layers with the same name are two entries.
 
 CSS, YSLD and MBStyle need their GeoServer extension. Without it, GeoServer
 refuses the style, and the message says so.
+
+The file or the QGIS layer also gives the style its name, until you type one.
 
 **Click a name** to view the style, with the legend GeoServer draws for it.
 The form opens on the **Definition** tab: edit the definition and save, to

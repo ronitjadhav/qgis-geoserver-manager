@@ -397,6 +397,48 @@ class TestCreateLayerGroup(unittest.TestCase):
             self.dlg._add_layer_group()
         self.assertEqual(asked, [1])
 
+    def test_the_create_form_offers_what_its_workspace_can_hold(self):
+        """It offered the layers of every workspace, which the save refuses,
+        and none of the chosen workspace's own styles."""
+        self.dlg.gs.get_styles = lambda ws=None: (
+            [{"name": "own" if ws else "line"}],
+            200,
+        )
+        with patch.object(tab_layergroups, "ResourceFormDialog", Recording):
+            self.dlg._add_layer_group()
+        form = Recording.opened[-1]
+        table = form.get_widget("layers")
+        offered = lambda: [  # noqa: E731
+            table.picker.itemText(i) for i in range(table.picker.count())
+        ]
+        everything = offered()
+        self.assertIn("nurc:mosaic", everything)
+
+        form.set_values({"workspace": "topp"})
+        self.assertEqual(
+            offered(),
+            ["topp:tasmania_roads", "eo_group", "solo", "tasmania", "topp:roads_group"],
+        )
+        self.assertEqual(table.picker.currentText(), "")  # nothing is picked
+        table.set_rows([["topp:tasmania_roads", ""]])
+        styles = table.table.cellWidget(0, 1)
+        self.assertEqual(
+            [styles.itemText(i) for i in range(styles.count())],
+            ["", "line", "topp:own"],
+        )
+
+        def refused(workspace_name=None):
+            raise RuntimeError("HTTP 500: boom")
+
+        self.dlg.gs.get_styles = refused
+        form.set_values({"workspace": "empty"})  # its styles cannot be read
+        self.assertEqual(form._validation_label.text(), "HTTP 500: boom")
+        self.assertEqual(offered(), ["eo_group", "solo", "tasmania"])
+        self.assertEqual(table.rows()[0][0], "topp:tasmania_roads")  # rows stay
+        form.set_values({"workspace": GLOBAL})
+        self.assertEqual(offered(), everything)
+        self.assertTrue(form._validation_label.isHidden())
+
     def test_global_group_payload(self):
         self.dlg._create_layer_group_from_values(
             {
