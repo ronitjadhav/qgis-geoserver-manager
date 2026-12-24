@@ -57,6 +57,9 @@ URL = os.environ.get("GSM_LIVE_URL", "").rstrip("/")
 # a database (GeoServer Cloud's pgconfig) has them elsewhere.
 SHAPES = os.environ.get("GSM_LIVE_SHAPES", "file:data/sf")
 DEM = os.environ.get("GSM_LIVE_DEM", "file:data/sf/sfdem.tif")
+# With such a catalog an upload stays with GeoServer Cloud's REST service: WMS
+# and WFS cannot open it.
+needs_shared_files = unittest.skipIf(DEM.startswith("file:///"), "no shared files")
 AUTH = ("admin", "geoserver")
 WS = "gsm_live"
 LAYER = f"{WS}:archsites"
@@ -229,8 +232,8 @@ class TestLiveGeoServer(unittest.TestCase):
             cls.rest(
                 "delete", f"workspaces/{WS}", params={"recurse": "true"}, accept=404
             )
-            if not cls.dlg.gs_cloud:  # GeoServer keeps the files publish() sent
-                cls.rest("delete", f"resource/data/{WS}", accept=404)
+            # GeoServer keeps the files publish() sent.
+            cls.rest("delete", f"resource/data/{WS}", accept=404)
             cls.drop_gridset()
             for path, settings in cls.server.items():
                 cls.rest("put", path, json=settings)
@@ -782,10 +785,10 @@ class TestLiveGeoServer(unittest.TestCase):
     def gwc_xml(self):
         return self.dlg._raw_rest("get", self.dlg._gwc_layer_path(LAYER, "xml")).text
 
-    def tile_answer(self, layer):
+    def tile_answer(self, layer, image="png"):
         """GeoWebCache's answer for zoom 0's western tile."""
         answer = requests.get(
-            f"{URL}/gwc/service/tms/1.0.0/{layer}@EPSG:4326@png/0/0/0.png",
+            f"{URL}/gwc/service/tms/1.0.0/{layer}@EPSG:4326@{image}/0/0/0.{image}",
             auth=AUTH,
             timeout=60,
         )
@@ -944,47 +947,54 @@ class TestLiveGeoServer(unittest.TestCase):
 
     def publish(self, layer, **answers):
         """Upload a layer of the project through the form of the Layers tab."""
-        if self.dlg.gs_cloud:
-            self.skipTest("an upload to GeoServer Cloud is not measured")
         QgsProject.instance().addMapLayer(layer)
         self.added_to_qgis.append(layer)
         with answering({"workspace": WS, "with_style": False, **answers}):
             self.dlg._publish_layer(layer=layer)
 
+    @needs_shared_files
     def test_65_replace_the_data_of_a_layer(self):
         """The old data must leave the tile cache: GeoServer keeps it there."""
         with tempfile.TemporaryDirectory() as folder:
-            for title, old, new, path in (
+            for title, old, new, path, image in (
                 (
                     "Live boxes",
                     box_layer(-180),
                     box_layer(-90),
                     "datastores/{0}/featuretypes/{0}.json",
+                    "png",
                 ),
                 (
                     "Live relief",
                     relief_layer(-180, folder),
                     relief_layer(-90, folder),
                     "coveragestores/{0}/coverages/{0}.json",
+                    "jpeg",  # GeoServer Cloud caches a raster in no other format
                 ),
             ):
                 with self.subTest(title):
                     self.banners.clear()
                     name = title.replace(" ", "_")  # what the form suggests
                     self.publish(old)
-                    before = self.tile_answer(f"{WS}:{name}").content
-                    self.assertEqual(self.tile(f"{WS}:{name}"), "HIT")
+                    tiles = [self.tile_answer(f"{WS}:{name}", image) for _ in range(2)]
                     self.publish(new, replace=True)
                     self.assertEqual(len(self.said()), 2)
-                    after = self.tile_answer(f"{WS}:{name}")
-                    self.assertEqual(after.headers["geowebcache-cache-result"], "MISS")
-                    self.assertNotEqual(after.content, before)
+                    tiles.append(self.tile_answer(f"{WS}:{name}", image))
+                    self.assertEqual(
+                        [
+                            tile.headers["geowebcache-cache-result"]
+                            for tile in tiles[1:]
+                        ],
+                        ["HIT", "MISS"],
+                    )
+                    self.assertNotEqual(tiles[2].content, tiles[0].content)
                     # GeoServer resets a raster's title: the form sent it again.
                     (resource,) = self.get(
                         f"workspaces/{WS}/{path.format(name)}"
                     ).values()
                     self.assertEqual(resource["title"], title)
 
+    @needs_shared_files
     def test_66_a_field_name_wfs_cannot_write_is_named(self):
         for field, refused in (("Pop 2020", True), ("Pop_é", False)):
             with self.subTest(field):
@@ -1005,10 +1015,9 @@ class TestLiveGeoServer(unittest.TestCase):
                 )
                 self.assertEqual("ExceptionReport" in answer.text, refused, answer.text)
 
+    @needs_shared_files
     def test_67_publish_two_layers_with_replace(self):
         """The one GeoServer has keeps its title, the new one brings its own."""
-        if self.dlg.gs_cloud:
-            self.skipTest("an upload to GeoServer Cloud is not measured")
         path = f"workspaces/{WS}/datastores/{{0}}/featuretypes/{{0}}.json"
         self.rest(
             "put",
