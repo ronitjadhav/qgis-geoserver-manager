@@ -752,6 +752,9 @@ class GeoServerMainDialog(
         # Stop the running load *before* dropping the client its worker reads.
         self._cancel_load()
         self.gs = None
+        # On a line that died, a request keeps its slot until its 120 s timeout.
+        global _REQUEST_SLOTS
+        _REQUEST_SLOTS = threading.BoundedSemaphore(_MAX_PARALLEL_REQUESTS)
         # The rows on screen belong to the connection just dropped; the loader
         # re-arms these once the probe lands.
         self.btn_add.setEnabled(False)
@@ -2425,7 +2428,7 @@ class GeoServerMainDialog(
         workspace cannot blank the table. Only stateless REST reads belong
         here: GeoServerCloud.wms / .wmts are shared state. At most
         _MAX_PARALLEL_REQUESTS items run at once in the whole plugin, so fn
-        must not fan out itself.
+        must not fan out itself. A Refresh starts that count again.
 
         Given the running task, each finished item reports progress, and once
         it is cancelled an item not started yet is not run: it yields (None,
@@ -2433,12 +2436,14 @@ class GeoServerMainDialog(
         to the end. Cancelling means "start no more", not "abort the sockets".
         """
 
+        slots = _REQUEST_SLOTS  # a Refresh meanwhile brings new ones
+
         def cancelled():
             return task is not None and task.isCanceled()
 
         def guarded(item):
             # Asked per item, not per result: a slow first result hid the cancel.
-            while not _REQUEST_SLOTS.acquire(timeout=0.05):
+            while not slots.acquire(timeout=0.05):
                 if cancelled():
                     return (None, CancelledError())
             try:
@@ -2448,7 +2453,7 @@ class GeoServerMainDialog(
             except Exception as e:  # reported by the caller, per item
                 return (None, e)
             finally:
-                _REQUEST_SLOTS.release()
+                slots.release()
 
         results = [None] * len(items)
         with ThreadPoolExecutor(max_workers=_MAX_PARALLEL_REQUESTS) as pool:

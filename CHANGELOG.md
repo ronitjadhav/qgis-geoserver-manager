@@ -2,6 +2,12 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** After the network dropped, a Refresh could take up to two minutes
+  to fill the list, because it waited for lost requests. It now starts at
+  once.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

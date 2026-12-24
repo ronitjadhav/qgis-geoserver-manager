@@ -772,6 +772,33 @@ class TestConnection(unittest.TestCase):
         QApplication.processEvents()
         self.assertEqual(dlg.lbl_status.text(), "Not connected")
 
+    def test_a_refresh_does_not_wait_for_requests_that_hang(self):
+        # On a line that died they hold all eight slots for 120 s.
+        dlg = connected_dialog(self)
+        self.addCleanup(dlg.close)
+        release, held, results, new = threading.Event(), [], [], []
+
+        def hang(item):
+            held.append(item)
+            release.wait(10)
+
+        lost = threading.Thread(
+            target=lambda: results.extend(dlg._fan_out(hang, range(8)))
+        )
+        lost.start()
+        self.addCleanup(lost.join)
+        self.addCleanup(release.set)
+        settle(lambda: len(held) == 8)
+        dlg.refresh_ui()
+        settle(lambda: dlg.gs is not None and dlg._task is None, timeout=5)
+        load = threading.Thread(target=lambda: new.extend(dlg._fan_out(str, [1])))
+        load.start()
+        load.join(2)
+        self.assertEqual(new, [("1", None)])
+        release.set()
+        lost.join()
+        self.assertEqual(len(results), 8)  # each gave its own slot back
+
     def test_a_superseded_probe_leaves_the_newer_refresh_alone(self):
         # Its cancel set "Not connected" over the new probe's "Connecting…".
         dlg = SyncDialog()
