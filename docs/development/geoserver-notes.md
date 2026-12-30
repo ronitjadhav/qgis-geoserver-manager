@@ -104,8 +104,11 @@ carries a `TODO(#1)` comment at the call site.
   decoded in part: a space stays a space, an ampersand is `%26`. When QGIS cannot
   load a layer, it says "Cannot calculate extent" whatever the reason. It can be a
   disabled layer, a table that is gone or a wrong password of the store. One GetMap of
-  a single pixel gives GeoServer's words for it. In the source of a WMS or WMTS layer, a bare `&` ends the
-  name, so `_layer_uri` escapes it.
+  a single pixel gives GeoServer's words for it. It must go to the service of the
+  workspace, as the preview does (measured on 2.28.5 and 3.0.2). The global one says
+  "Could not find layer" for each layer of an isolated workspace. It also draws a layer
+  when the WMS of its workspace is off. In the source of a WMS or WMTS layer, a bare
+  `&` ends the name, so `_layer_uri` escapes it.
 - **Thread safety:** the REST methods are stateless `requests.*` calls and are safe to
   run through `_fan_out` (the datastore list does this). `self.wms` / `self.wmts` on
   the client are shared state. OWS calls must not be fanned out the same way.

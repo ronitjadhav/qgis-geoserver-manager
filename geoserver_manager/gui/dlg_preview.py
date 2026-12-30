@@ -119,7 +119,7 @@ class LayerPreviewDialog(QDialog):
         source = QgsProviderRegistry.instance().decodeUri("wms", layer.source())
         # How QGIS logs a map request of this layer: by its address and its name.
         address = unquote(QUrl(source.get("url", "")).toString())
-        self._request = f"{address}?", f"LAYERS={title.rpartition(':')[2]}&"
+        self._request = f"{address}?", title.rpartition(":")[2]
         self._refused = False  # by GeoServer, the map request of this render
 
         self.message = QLabel(self)
@@ -176,8 +176,10 @@ class LayerPreviewDialog(QDialog):
     def _on_logged(self, text, *_tag_and_level):
         """Say why the map stays white. QGIS writes GeoServer's answer to a map
         request into its log only."""
-        request = unquote(text)  # QGIS writes "a b" as it is, "a&b" as "a%26b"
-        ours = all(part in request for part in self._request)
+        address, name = self._request
+        # QGIS writes "a b" as it is, "a&b" as "a%26b": cut first, then decode.
+        asked = unquote(text.rpartition("LAYERS=")[2].partition("&")[0])
+        ours = asked == name and address in unquote(text)
         reason = ows_exception(text) if ours else ""
         if reason:
             self._refused = True

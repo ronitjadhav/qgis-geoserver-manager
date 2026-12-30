@@ -611,7 +611,9 @@ class TestEveryLayerType(unittest.TestCase):
             text = "<ServiceException>Schema 'x' does not exist.</ServiceException>"
             return SimpleNamespace(text=text)
 
-        endpoints = SimpleNamespace(wms=lambda: "/wms")
+        endpoints = SimpleNamespace(
+            wms=lambda: "/wms", workspace_wms=lambda name: f"/{name}/wms"
+        )
         self.dlg.gs.ows_service = SimpleNamespace(ows_endpoints=endpoints)
         with (
             patch.object(self.dlg, "_raw_rest", answer),
@@ -622,8 +624,16 @@ class TestEveryLayerType(unittest.TestCase):
             ),
         ):
             self.dlg._preview_layer(self.rows["sfdem"])
-        self.assertEqual(asked, [("get", "/wms", "GetMap", "sf:sfdem")])
-        self.assertEqual(reasons, ["Schema 'x' does not exist."])
+            # Asked there as the preview asks. The global service does not know
+            # the layers of an isolated workspace.
+            self.assertEqual(asked, [("get", "/sf/wms", "GetMap", "sfdem")])
+            self.assertEqual(reasons, ["Schema 'x' does not exist."])
+            self.dlg._map_refusal("global group")
+            self.dlg._map_refusal("a b:roads")
+            self.assertEqual(
+                [(path, layers) for _get, path, _map, layers in asked[1:]],
+                [("/wms", "global group"), ("/a%20b/wms", "roads")],
+            )
 
 
 class TestLayerDetailPrefill(unittest.TestCase):

@@ -1903,17 +1903,24 @@ class LayerTabMixin:
         """Why GeoServer draws no map of this layer, or "". Runs in a worker.
 
         QGIS says "Cannot calculate extent" for a disabled layer, a table that is
-        gone and a wrong password of the store alike.
+        gone and a wrong password of the store alike. The question goes where
+        the preview goes, see _layer_uri: the global service knows no layer of
+        an isolated workspace.
         TODO(#1): get_map() reads the capabilities first, of every layer.
         """
+        workspace, _, name = qualified.rpartition(":")
+        endpoints = self.gs.ows_service.ows_endpoints
+        path = endpoints.wms()
+        if workspace:
+            path = endpoints.workspace_wms(quote(workspace, safe=""))
         answer = self._raw_rest(
             "get",
-            self.gs.ows_service.ows_endpoints.wms(),
+            path,
             params={
                 "service": "WMS",
                 "version": "1.1.1",
                 "request": "GetMap",
-                "layers": qualified,
+                "layers": name,
                 "styles": "",
                 "srs": "EPSG:4326",
                 "bbox": "0,0,1,1",

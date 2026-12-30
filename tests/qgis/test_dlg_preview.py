@@ -103,6 +103,7 @@ class TestLayerPreview(unittest.TestCase):
         dlg.canvas.renderStarting.emit()
         refused("other")  # a layer of the project, or of another preview
         refused("a %26 b", "http://production")  # its namesake in the project
+        refused("a %26 b%26c")  # its name only starts like this one
         self.assertTrue(dlg.message.isHidden())
         refused("a %26 b")  # as QGIS writes it
         dlg.canvas.mapCanvasRefreshed.emit()
