@@ -80,6 +80,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   its column cut short showed only "Click to open".
 - **Fixed.** A list that did not load says so. The line under it said
   "Nothing here yet".
+- **Fixed.** The window no longer stays in front of QGIS. You can minimise and
+  maximise it, and click QGIS to bring the map forward.
+- **Fixed.** A message shows all of its text, up to six lines. The reason of a
+  refused delete was on the second line, which was cut.
+- **Changed.** Messages appear under the table. They appeared above it and
+  moved every row, so a click could hit another row.
+- **Fixed.** An error about the connection or a store closes when the next try
+  works. It came back under a green "Connected". A warning about a store names
+  its workspace too.
+- **Fixed.** In a narrow window, no button is cut and the search box stays
+  inside. That happened on **Tile Cache**, in French and German at the normal
+  size too.
+- **Fixed.** The selected entry of the list on the left does not jump to the
+  right.
 
 ## 1.1.0 - 2026-12-03
 

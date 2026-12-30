@@ -614,7 +614,7 @@ class CascadedStoreTabMixin:
             )
             # As after an edit: a wrong address is stored all the same.
             self._warn_if_store_unreachable(
-                values["name"].strip(),
+                f"{values['workspace']}:{values['name'].strip()}",
                 lambda: self._cascaded_layer_names(
                     values["workspace"],
                     values["name"].strip(),
@@ -800,7 +800,7 @@ class CascadedStoreTabMixin:
                 )
             )
             self._warn_if_store_unreachable(
-                name,
+                f"{ws_name}:{name}",
                 lambda: self._cascaded_layer_names(ws_name, name, kind, available=True),
             )
             self._load_cascaded_stores()
