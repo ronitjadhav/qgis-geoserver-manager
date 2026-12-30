@@ -4211,7 +4211,7 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="1467" />
-        <source>No project layer matches '{}' by name.</source>
+        <source>No single project layer matches '{}' by name.</source>
         <translation type="unfinished" />
     </message>
     <message>

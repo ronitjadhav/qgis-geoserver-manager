@@ -2316,6 +2316,9 @@ class TestStyleFromQgis(unittest.TestCase):
         self.assertIs(
             self.dlg._matching_project_layer("Cycle_routes_2024", layers), layers[-1]
         )
+        # The layer and its copy from the server: the user picks there too.
+        layers.append(point_layer("roads"))
+        self.assertIsNone(self.dlg._matching_project_layer("roads", layers))
 
     def test_the_push_creates_the_style_and_assigns_it_qualified(self):
         self.add_layer("tasmania_roads")

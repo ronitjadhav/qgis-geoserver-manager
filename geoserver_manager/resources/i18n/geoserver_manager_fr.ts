@@ -4217,8 +4217,8 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="1467" />
-        <source>No project layer matches '{}' by name.</source>
-        <translation>Aucune couche du projet ne correspond à '{}' par son nom.</translation>
+        <source>No single project layer matches '{}' by name.</source>
+        <translation>Le nom '{}' ne correspond pas à une seule couche du projet.</translation>
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="1474" />

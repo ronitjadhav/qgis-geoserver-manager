@@ -1453,19 +1453,20 @@ class LayerTabMixin:
 
         Matched on the name, ignoring case and any "workspace:" prefix, because
         that is how a layer added by this plugin (or by QGIS's own browser)
-        comes into a project. Then on the name Publish gives a layer, unless
-        it gives several that name: only the user knows which one it was.
+        comes into a project. Then on the name Publish gives a layer. None when
+        several match: only the user knows which one it was.
         """
         wanted = layer_name.split(":")[-1].casefold()
-        for layer in layers:
-            if layer.name().split(":")[-1].casefold() == wanted:
-                return layer
-        published = [
-            layer
-            for layer in layers
-            if geoserver_name(layer.name(), "").casefold() == wanted
-        ]
-        return published[0] if len(published) == 1 else None
+        for spelled in (
+            lambda name: name.split(":")[-1],
+            lambda name: geoserver_name(name, ""),
+        ):
+            found = [
+                layer for layer in layers if spelled(layer.name()).casefold() == wanted
+            ]
+            if found:
+                return found[0] if len(found) == 1 else None
+        return None
 
     def _style_from_qgis(self, row_data):
         """Upload a QGIS layer's symbology as this layer's style.
@@ -1526,7 +1527,8 @@ class LayerTabMixin:
                         None
                         if match
                         else translate(
-                            "LayerTabMixin", "No project layer matches '{}' by name."
+                            "LayerTabMixin",
+                            "No single project layer matches '{}' by name.",
                         ).format(name)
                     ),
                 },

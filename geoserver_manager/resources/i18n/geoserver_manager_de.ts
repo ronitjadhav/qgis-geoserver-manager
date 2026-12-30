@@ -4217,8 +4217,8 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="1467" />
-        <source>No project layer matches '{}' by name.</source>
-        <translation>Kein Projektlayer hat den Namen '{}'.</translation>
+        <source>No single project layer matches '{}' by name.</source>
+        <translation>Der Name '{}' passt nicht zu genau einem Projektlayer.</translation>
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="1474" />
