@@ -533,6 +533,16 @@
         <translation>Dieses Konto darf die REST-API von GeoServer nicht verwenden (HTTP 403). Benutzername und Passwort sind wahrscheinlich richtig: Falsche Angaben ergeben einen 401. Bitten Sie einen GeoServer-Administrator um REST-Zugriff (rest.properties) oder darum, den Proxy vor GeoServer zu prüfen.</translation>
     </message>
     <message>
+        <location filename="../../toolbelt/probe.py" line="272" />
+        <source>GeoServer not available</source>
+        <translation>GeoServer nicht verfügbar</translation>
+    </message>
+    <message>
+        <location filename="../../toolbelt/probe.py" line="273" />
+        <source>The web server at {url} does not reach GeoServer behind it (HTTP {code}). GeoServer is stopped, busy or still starting. Try again in a few minutes.</source>
+        <translation>Der Webserver unter {url} erreicht den GeoServer dahinter nicht (HTTP {code}). GeoServer ist gestoppt, ausgelastet oder startet noch. Versuchen Sie es in ein paar Minuten erneut.</translation>
+    </message>
+    <message>
         <location filename="../../toolbelt/probe.py" line="274" />
         <source>Not the base URL</source>
         <translation>Nicht die Basis-URL</translation>
@@ -1523,6 +1533,21 @@
         <location filename="../../gui/dlg_main.py" line="2058" />
         <source>GeoServer has no function '{}', which this style uses. QGIS writes a label expression with its own function names: label with a plain field, or use GeoServer's function in the SLD.</source>
         <translation>GeoServer hat keine Funktion '{}', die dieser Stil verwendet. QGIS schreibt einen Beschriftungsausdruck mit seinen eigenen Funktionsnamen: Beschriften Sie mit einem einfachen Feld, oder verwenden Sie die Funktion von GeoServer im SLD.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2089" />
+        <source>The web server in front of GeoServer does not accept an upload of this size. Ask its administrator for a higher limit.</source>
+        <translation>Der Webserver vor GeoServer nimmt keinen Upload dieser Größe an. Bitten Sie seinen Administrator um eine höhere Grenze.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2095" />
+        <source>The web server in front of GeoServer does not reach it. GeoServer is stopped, busy or still starting. Try again in a few minutes.</source>
+        <translation>Der Webserver vor GeoServer erreicht ihn nicht. GeoServer ist gestoppt, ausgelastet oder startet noch. Versuchen Sie es in ein paar Minuten erneut.</translation>
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2125" />
+        <source>The answer of GeoServer did not arrive. It may have made the change all the same: refresh the list before you try again.</source>
+        <translation>Die Antwort von GeoServer ist nicht angekommen. Er hat die Änderung vielleicht trotzdem gemacht: Aktualisieren Sie die Liste, bevor Sie es erneut versuchen.</translation>
     </message>
     <message>
         <location filename="../../gui/dlg_main.py" line="2087" />

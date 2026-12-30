@@ -23,6 +23,13 @@ carries a `TODO(#1)` comment at the call site.
   text: "Unknown layer: …" or "A GridSet with name … does not exist". GeoServer's own
   error bodies are the same on 3.0.1. A path with no endpoint at all is new there: a
   404 `application/problem+json` such as `{"detail": "No endpoint GET …"}`.
+- GeoServer's error texts are UTF-8, sent as `text/plain` without a charset. `requests`
+  then reads them as Latin-1 ("ForÃªt"), so `summarise_body` turns them back (2.28.5).
+- An nginx in front of GeoServer refuses a body over `client_max_body_size` (1 MB when it
+  is not set) with a 413. The answer arrives on a slow line too, although nginx stops
+  reading the body after 30 s (measured with a streamed upload). When GeoServer does not
+  answer within `proxy_read_timeout` (60 s), nginx sends a 504 and GeoServer works on. So
+  `_error_text` treats a 504 on a write like an answer that never came.
 - `create_workspace` and `create_datastore` **upsert**. There is no `update_*`, no
   workspace rename, no "set default workspace" call (the
   `set_default_workspace=True` kwarg only sets a client-side attribute). Those are

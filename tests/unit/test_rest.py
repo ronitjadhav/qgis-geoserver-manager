@@ -111,6 +111,14 @@ class TestSummariseBody(unittest.TestCase):
             'Failed to generate filter from ECQL string Encountered "cql"',
         )
 
+    def test_an_answer_read_as_latin_1_gets_its_accents_back(self):
+        # GeoServer sends UTF-8 as text/plain without a charset.
+        said = "Could not load datastore: Forêt d'Évreux, Straße, 日本"
+        garbled = said.encode("utf-8").decode("latin-1")
+        self.assertEqual(summarise_body(garbled), said)
+        for right in (said, "Forêt", "plain"):
+            self.assertEqual(summarise_body(right), right)
+
 
 class TestOwsException(unittest.TestCase):
     def test_a_wms_1_1_report_says_service_exception(self):
