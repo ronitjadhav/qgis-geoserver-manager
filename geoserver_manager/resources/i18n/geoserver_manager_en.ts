@@ -5155,13 +5155,8 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../gui/tab_styles.py" line="702" />
-        <source>No raster layer to draw this raster style's legend with. GetLegendGraphic needs one.</source>
-        <translation type="unfinished" />
-    </message>
-    <message>
-        <location filename="../../gui/tab_styles.py" line="708" />
-        <source>No vector layer to draw the legend with. GetLegendGraphic needs one.</source>
+        <location filename="../../gui/tab_styles.py" line="682" />
+        <source>The legend of this style is the image {}</source>
         <translation type="unfinished" />
     </message>
     <message>

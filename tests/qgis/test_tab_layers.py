@@ -15,7 +15,7 @@ Usage from the repo root folder:
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
@@ -574,8 +574,8 @@ class TestEveryLayerType(unittest.TestCase):
         windows, reads = [], []
 
         class Window:
-            def __init__(inner, title, layer, bbox=None, parent=None):
-                windows.append((title, layer, bbox, parent))
+            def __init__(inner, title, layer, bbox=None, parent=None, reason=""):
+                windows.append((title, layer, bbox, parent, reason))
 
             def show(inner):
                 pass
@@ -588,8 +588,9 @@ class TestEveryLayerType(unittest.TestCase):
         ):
             self.dlg._preview_layer(self.rows["sfdem"])
 
-        title, layer, bbox, parent = windows[0]
+        title, layer, bbox, parent, reason = windows[0]
         self.assertEqual(title, "sf:sfdem")
+        self.assertEqual(reason, "")  # the window then shows QGIS's own words
         self.assertEqual(reads, [])
         self.assertIsNone(bbox)
         self.assertIs(parent, self.dlg)
@@ -599,6 +600,30 @@ class TestEveryLayerType(unittest.TestCase):
         from qgis.core import QgsProject
 
         self.assertNotIn(layer.id(), QgsProject.instance().mapLayers())
+
+    def test_geoserver_says_why_qgis_cannot_load_a_previewed_layer(self):
+        # QGIS says "Cannot calculate extent" for a disabled layer, a table
+        # that is gone and a wrong database password alike.
+        asked, reasons = [], []
+
+        def answer(method, path, params):
+            asked.append((method, path, params["request"], params["layers"]))
+            text = "<ServiceException>Schema 'x' does not exist.</ServiceException>"
+            return SimpleNamespace(text=text)
+
+        endpoints = SimpleNamespace(wms=lambda: "/wms")
+        self.dlg.gs.ows_service = SimpleNamespace(ows_endpoints=endpoints)
+        with (
+            patch.object(self.dlg, "_raw_rest", answer),
+            patch.object(
+                tab_layers,
+                "LayerPreviewDialog",
+                lambda *args, reason, **kwargs: reasons.append(reason) or Mock(),
+            ),
+        ):
+            self.dlg._preview_layer(self.rows["sfdem"])
+        self.assertEqual(asked, [("get", "/wms", "GetMap", "sf:sfdem")])
+        self.assertEqual(reasons, ["Schema 'x' does not exist."])
 
 
 class TestLayerDetailPrefill(unittest.TestCase):
@@ -736,6 +761,11 @@ class TestAddToQgis(unittest.TestCase):
         group, _ = GeoServerMainDialog._layer_uri("WMS", self.BASE, "tasmania")
         self.assertIn("layers=tasmania&", group)
         self.assertIn("url=http://gs.example.org/geoserver/ows&", group)
+
+    def test_an_ampersand_does_not_cut_the_name(self):
+        for protocol in ("WMS", "WMTS"):
+            uri, _ = GeoServerMainDialog._layer_uri(protocol, self.BASE, "topp:a&b")
+            self.assertIn("&layers=a%26b&", uri)
 
     def test_qgis_stays_on_the_plugins_url_behind_a_proxy(self):
         """GetMap went to the address the capabilities advertise, an inside

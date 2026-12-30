@@ -19,7 +19,6 @@ from qgis.core import (
 from qgis.PyQt.QtCore import QCoreApplication
 from qgis.PyQt.QtWidgets import QDialog
 
-from geoserver_manager.gui.dlg_preview import LayerPreviewDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL, PENDING, global_label, scope
 from geoserver_manager.toolbelt.payload import bbox_text, text_of, unwrap
@@ -1051,18 +1050,7 @@ class LayerGroupTabMixin:
         )
         if layer is None:
             return
-        extent = layer.extent() if layer.isValid() else None
-        bbox = (
-            None
-            if extent is None or extent.isEmpty()
-            else (
-                extent.xMinimum(),
-                extent.yMinimum(),
-                extent.xMaximum(),
-                extent.yMaximum(),
-            )
-        )
-        LayerPreviewDialog(qualified, layer, bbox, parent=self).show()
+        self._open_preview(qualified, layer)
 
     def _preview_group_in_browser(self, row_data):
         """Open GeoServer's own preview of the group, on its bounds.

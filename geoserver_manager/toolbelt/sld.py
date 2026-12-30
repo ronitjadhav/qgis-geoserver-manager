@@ -40,7 +40,6 @@ _SE_NAMESPACE = re.compile(r"xmlns:se\s*=|<\s*se:", re.IGNORECASE)
 _DECLARATION = re.compile(
     r"^(\ufeff?\s*<\?xml\b[^>]*?\bencoding\s*=\s*[\"'])([\w.:-]+)"
 )
-_RASTER = re.compile(r"<\s*(?:\w+:)?RasterSymbolizer\b")
 # An OnlineResource href as three groups: up to its value, the quote, the value.
 _HREF = re.compile(
     r"(<\s*(?:\w+:)?OnlineResource\b[^>]*?\b(?:\w+:)?href\s*=\s*)([\"'])(.*?)\2",
@@ -136,11 +135,6 @@ def utf8_sld(sld):
     if match and match.group(2).upper() not in ("UTF-8", "UTF8"):
         text = match.group(1) + "UTF-8" + text[match.end() :]
     return text.encode("utf-8")
-
-
-def has_raster_symbolizer(sld):
-    """Whether an SLD draws a raster: GetLegendGraphic then needs a raster layer."""
-    return _RASTER.search(sld or "") is not None
 
 
 def relative_hrefs(sld):
