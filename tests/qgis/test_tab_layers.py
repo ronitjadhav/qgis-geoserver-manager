@@ -2054,6 +2054,9 @@ class TestStyleFromQgis(unittest.TestCase):
         )
         layers.append(point_layer("道路"))  # published as "layer": no match
         self.assertIsNone(self.dlg._matching_project_layer("layer", layers))
+        # Two layers Publish gives that name: the user picks.
+        layers.append(point_layer("Cycle routes 2024"))
+        self.assertIsNone(self.dlg._matching_project_layer("Cycle_routes_2024", layers))
         layers.append(point_layer("cycle_routes_2024"))
         self.assertIs(
             self.dlg._matching_project_layer("Cycle_routes_2024", layers), layers[-1]
