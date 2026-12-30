@@ -359,6 +359,10 @@ class TestHatches(unittest.TestCase):
             ("shape://vertline", "10px", 90, 10),
             ("shape://slash", "<Literal>10</Literal>", 45, 7.07),
             ("shape://backslash", "<Literal>10px</Literal>", 135, 7.07),
+            # The direction is from one end to the other, wherever they are.
+            ("wkt://LINESTRING(0 1, 1 0)", "10", 135, 7.07),
+            ("wkt://LINESTRING(1 -0.5, 1 0.5)", "10", 90, 10),
+            ("wkt://LINESTRING(0 0.5, 1 0.5)", "10", 0, 10),
         ):
             for prefix in ("", "sld:"):
                 with self.subTest(name, prefix=prefix):

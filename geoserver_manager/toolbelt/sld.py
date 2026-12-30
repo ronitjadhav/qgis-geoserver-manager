@@ -107,7 +107,7 @@ _QGIS_HATCH = re.compile(
 _GEOSERVER_HATCH = re.compile(
     r"(<((?:\w+:)?)GraphicFill>\s*<\2Graphic>\s*<\2Mark>\s*<\2WellKnownName>)\s*"
     r"(?:shape://(horline|vertline|slash|backslash)"
-    r"|wkt://LINESTRING\([^,()]*,\s*(-?[\d.]+)\s+(-?[\d.]+)\s*\))"
+    r"|wkt://LINESTRING\((-?[\d.]+)\s+(-?[\d.]+)\s*,\s*(-?[\d.]+)\s+(-?[\d.]+)\))"
     r"\s*(</\2WellKnownName>.*?</\2Mark>)\s*"
     r"<\2Size>\s*([\d.]+)\s*</\2Size>(?!\s*<\2Rotation)",
     re.DOTALL,
@@ -449,11 +449,12 @@ def _geoserver_hatch(match):
 def _qgis_hatch(match):
     """The way back: QGIS reads lines from a "horline" that is turned only, so
     horizontal ones are turned by 180 degrees."""
-    head, prefix, shape, x, y, rest, size = match.groups()
+    head, prefix, shape, *ends, rest, size = match.groups()
     angles = {"horline": 180, "vertline": 90, "slash": 45, "backslash": 135}
     angle, size = angles.get(shape), float(size)
     if angle is None:
-        angle = round(math.degrees(math.atan2(float(y), float(x))) % 180, 1)
+        x1, y1, x2, y2 = map(float, ends)
+        angle = round(math.degrees(math.atan2(y2 - y1, x2 - x1)) % 180, 1) or 180
     if angle not in (90, 180):
         size *= abs(math.cos(math.radians(angle)))
     return (
