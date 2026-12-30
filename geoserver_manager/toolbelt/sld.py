@@ -107,7 +107,8 @@ _QGIS_HATCH = re.compile(
 _GEOSERVER_HATCH = re.compile(
     r"(<((?:\w+:)?)GraphicFill>\s*<\2Graphic>\s*<\2Mark>\s*<\2WellKnownName>)\s*"
     r"(?:shape://(horline|vertline|slash|backslash)"
-    r"|wkt://LINESTRING\((-?[\d.]+)\s+(-?[\d.]+)\s*,\s*(-?[\d.]+)\s+(-?[\d.]+)\))"
+    r"|wkt://LINESTRING\s*\(\s*(-?[\d.]+)\s+(-?[\d.]+)"
+    r"\s*,\s*(-?[\d.]+)\s+(-?[\d.]+)\s*\))"
     r"\s*(</\2WellKnownName>.*?</\2Mark>)\s*"
     r"<\2Size>\s*([\d.]+)\s*</\2Size>(?!\s*<\2Rotation)",
     re.DOTALL,
