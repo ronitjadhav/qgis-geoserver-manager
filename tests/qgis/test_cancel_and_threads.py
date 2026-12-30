@@ -807,8 +807,11 @@ class TestConnection(unittest.TestCase):
             load.join(0.5)
             return new
 
-        self.assertEqual(refreshed(), [])
+        waiting = refreshed()
+        self.assertEqual(waiting, [])
         dlg_main._REQUEST_SLOTS.last_move -= 11  # none came back since: it died
+        settle(lambda: waiting, timeout=3)  # without another Refresh
+        self.assertEqual(waiting, [("1", None)])
         self.assertEqual(refreshed(), [("1", None)])
         release.set()
         lost.join()
