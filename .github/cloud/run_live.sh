@@ -33,7 +33,9 @@ trap stop EXIT
 
 git clone -q --depth 1 --branch "v$version" --filter=blob:none --sparse \
   https://github.com/geoserver/geoserver-cloud.git "$work/cloud"
-git -C "$work/cloud" sparse-checkout set compose
+# From 3.0.3 the compose files mount etc/geoserver. Docker makes a missing folder
+# as root, and the clean-up then cannot delete it.
+git -C "$work/cloud" sparse-checkout set compose etc
 cd "$work/cloud/compose"
 mkdir -p "$CATALOG_DATADIR_PATH"
 
