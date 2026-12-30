@@ -107,12 +107,19 @@ class TestPageDetails(unittest.TestCase):
 
     def test_a_search_by_another_column_keeps_its_rows_after_a_reload(self):
         """That column is pending again: a save or a Refresh emptied the list."""
+        launched = []  # as in QGIS, the details land after the list is shown
 
-        def reload(kind):
+        def reload(kind, changed=()):
             self.dlg._setup_table(["Name", "Workspace", "Type"])
-            self.dlg._row_detail = lambda row: self.asked.append(row[0]) or (kind,)
+            self.dlg._row_detail = lambda row: (
+                self.asked.append(row[0]),
+                ("view" if row[0] in changed else kind,),
+            )[1]
             self.dlg._detail_columns = (2,)
             self.dlg._populate_rows([[row[0], row[1], PENDING] for row in self.rows])
+            while launched:
+                work, on_success = launched.pop(0)
+                on_success(work(None))
             return self.dlg._current_page, self.dlg._get_selected_rows()
 
         self.dlg._populate_rows(self.rows)
@@ -122,12 +129,35 @@ class TestPageDetails(unittest.TestCase):
         self.dlg._page_next()
         self.dlg.resultsTable.selectRow(3)
         self.asked.clear()
+        self.dlg._launch_task = lambda slot, message, work, on_success, *_, **__: (
+            launched.append((work, on_success))
+        )
         self.assertEqual(reload("type"), (1, [["store23", "topp", "type"]]))
-        self.assertEqual(reload("view"), (1, [["store23", "topp", "view"]]))
-        self.assertEqual(len(self.asked), 2 * self.dlg._page_size)  # the page only
-        # What the server says now decides, as soon as it is there.
-        self.assertNotIn("store23", self.search("type"))
-        self.assertEqual(self.search("typ"), [])
+        self.assertEqual(len(self.asked), self.dlg._page_size)  # the page only
+        # What the server says now decides, as soon as it is there: a row that
+        # no longer matches stayed, and Ctrl+A took it along for a delete.
+        changed = ("store21", "store24")
+        self.assertEqual(reload("type", changed), (1, [["store23", "topp", "type"]]))
+        self.dlg.resultsTable.selectAll()
+        names = [row[0] for row in self.dlg._get_selected_rows()]
+        self.assertEqual(names[:4], ["store20", "store22", "store23", "store25"])
+        self.assertEqual(len(names), self.dlg._page_size)
+        self.assertEqual(reload("view"), (0, []))
+        self.assertEqual(self.dlg._filtered_rows, [])
+
+    def test_a_search_keeps_the_rows_that_a_reload_cannot_read(self):
+        """Dashes for the column that matched: whether it still does is not known."""
+        self.dlg.show_warning_message = print
+        self.dlg._populate_rows(self.rows[:3])
+        self.assertEqual(self.search("type"), ["store00", "store01", "store02"])
+
+        def busy(row):
+            raise RuntimeError("HTTP 503: busy")
+
+        self.dlg._row_detail = busy
+        self.dlg._populate_rows([[row[0], row[1], PENDING] for row in self.rows[:3]])
+        self.assertEqual(len(self.dlg._filtered_rows), 3)
+        self.assertEqual(self.search("other"), [])
 
     def test_the_line_under_the_list_follows_when_the_details_land(self):
         """It went on saying "so far" when every column was there."""
@@ -138,11 +168,11 @@ class TestPageDetails(unittest.TestCase):
         self.dlg._populate_rows(self.rows[:5])
         self.search("store")
         self.assertIn("(out of 5 item(s) so far)", self.dlg.lbl_page_info.text())
-        self.dlg.resultsTable.selectRow(2)
+        self.dlg.resultsTable.selectAll()
         (work, on_success) = landed[-1]
         on_success(work(None))
         self.assertIn("(out of 5 item(s))", self.dlg.lbl_page_info.text())
-        self.assertEqual(self.dlg._get_selected_rows(), [self.rows[2]])
+        self.assertEqual(self.dlg._get_selected_rows(), self.rows[:5])
 
     def test_a_row_that_could_not_be_read_is_read_again_when_needed(self):
         """A search said "Nothing matches" over the dashes of a failed read, and

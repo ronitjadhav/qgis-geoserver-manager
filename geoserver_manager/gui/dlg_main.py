@@ -1512,25 +1512,29 @@ class GeoServerMainDialog(
         if len(found) == 1:
             self.resultsTable.selectRow(found[0])
 
+    def _matches(self, row):
+        """Whether the row has every word of the search."""
+        # What the cell shows, and what it holds: "raster" finds a
+        # "RASTER" layer shown as "Raster". And the full name, "topp:states".
+        texts = [":".join(map(str, row[1::-1]))]
+        for column, value in enumerate(row):
+            texts += (str(value), self._cell_label(column, value))
+        text = "\n".join(texts).lower()
+        return all(word in text for word in self.searchBox.text().lower().split())
+
     def _apply_filter(self, page=0):
         """Filter _all_rows by the current search text, then show a page."""
         words = self.searchBox.text().lower().split()
         search = (self._place, words)
         before = self._found[1] if self._found[0] == search else ()
-
-        def matches(row):
-            if self._pending(row) and tuple(row[:2]) in before:
-                return True  # loaded again: the column that matched is empty
-            # What the cell shows, and what it holds: "raster" finds a
-            # "RASTER" layer shown as "Raster". And the full name, "topp:states".
-            texts = [":".join(map(str, row[1::-1]))]
-            for column, value in enumerate(row):
-                texts += (str(value), self._cell_label(column, value))
-            text = "\n".join(texts).lower()
-            return all(word in text for word in words)
-
+        # Loaded again, the column that matched is empty: such a row stays until
+        # it is read.
         self._filtered_rows = [
-            row for row in self._all_rows if not words or matches(row)
+            row
+            for row in self._all_rows
+            if not words
+            or (tuple(row[:2]) in before and self._unread(row))
+            or self._matches(row)
         ]
         if self._all_rows:
             self._found = search, {tuple(row[:2]) for row in self._filtered_rows}
@@ -2030,7 +2034,14 @@ class GeoServerMainDialog(
             if generation != self._table_generation:
                 return  # another tab's table now
             self._report_partial_failures(self._apply_details(todo, results))
-            self._repaint_details()
+            if all(map(self._matches, todo)):
+                self._repaint_details()
+                return
+            # The search found one of them before the list was loaded again, and
+            # not any more: left there, Ctrl+A took it along for a delete.
+            rows = self._all_rows
+            self._forget_rows()
+            self._populate_rows(rows)
 
         self._detail_rows = todo
         self._launch_task(
