@@ -122,6 +122,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Changed.** **Upload a Style** suggests the name of the file or the layer.
 - **Changed.** A form that adds a store or publishes a layer starts in the
   workspace of the last form you saved.
+- **Fixed.** Every save of a SQL view's layer wrote its query again when the
+  query had Windows line ends, as GeoServer's web interface stores it. That
+  removed a change that someone else made to the query in between.
 
 ## 1.1.0 - 2026-12-03
 
