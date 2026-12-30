@@ -116,6 +116,8 @@ class TestSummariseBody(unittest.TestCase):
         said = "Could not load datastore: Forêt d'Évreux, Straße, 日本"
         garbled = said.encode("utf-8").decode("latin-1")
         self.assertEqual(summarise_body(garbled), said)
+        garbled = "viabilità".encode("utf-8").decode("latin-1")  # ends in \xa0
+        self.assertEqual(summarise_body(garbled), "viabilità")
         for right in (said, "Forêt", "plain"):
             self.assertEqual(summarise_body(right), right)
 

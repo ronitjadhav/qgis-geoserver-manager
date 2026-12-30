@@ -266,17 +266,6 @@ def probe(url, auth, verify_tls, proxies=None):
                 "(rest.properties), or to check the proxy in front of GeoServer.",
             ),
         )
-    if code in (502, 503, 504):
-        # A web server or a load balancer answered for GeoServer: the URL is right.
-        return (
-            translate("ConnectionProbe", "GeoServer not available"),
-            translate(
-                "ConnectionProbe",
-                "The web server at {url} does not reach GeoServer behind it (HTTP "
-                "{code}). GeoServer is stopped, busy or still starting. Try again in "
-                "a few minutes.",
-            ).format(code=code, url=url),
-        )
     if _lists_workspaces(response):
         return None
     base = _base_url(url, auth, verify_tls, proxies)
@@ -288,6 +277,17 @@ def probe(url, auth, verify_tls, proxies=None):
                 "{url} is not GeoServer's base URL: its REST API answers at "
                 "{base}. Put that address in Settings.",
             ).format(url=url, base=base),
+        )
+    if code in (502, 503, 504):
+        # A web server or a load balancer answered for GeoServer.
+        return (
+            translate("ConnectionProbe", "GeoServer not available"),
+            translate(
+                "ConnectionProbe",
+                "The web server at {url} does not reach GeoServer behind it (HTTP "
+                "{code}). GeoServer is stopped, busy or still starting. Try again in "
+                "a few minutes.",
+            ).format(code=code, url=url),
         )
     if 300 <= code < 400 and response.headers.get("Location"):
         target = urljoin(endpoint, response.headers["Location"])

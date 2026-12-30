@@ -184,6 +184,7 @@ class FakeGeoServerCase(unittest.TestCase):
 
         cls.seen = []  # (Proxy-Authorization, absolute URL) of each proxied GET
         cls.proxy_login = None  # "user:password" the proxy asks for, or None
+        cls.elsewhere = 404  # the answer outside /geoserver
 
         def basic(login):
             return "Basic " + base64.b64encode(login.encode()).decode()
@@ -235,7 +236,7 @@ class FakeGeoServerCase(unittest.TestCase):
                 elif path == "/geoserver/":
                     self.reply(302, headers=[("Location", "/geoserver/index.html")])
                 else:
-                    self.reply(404, b"<html><title>Not Found</title></html>")
+                    self.reply(cls.elsewhere, b"<html><title>Not here</title></html>")
 
             def log_message(self, *args):
                 pass
@@ -253,6 +254,7 @@ class FakeGeoServerCase(unittest.TestCase):
     def setUp(self):
         self.seen.clear()
         type(self).proxy_login = None
+        type(self).elsewhere = 404
         without_proxy_variables(self)
 
     def check(self, url, auth=("admin", "geoserver")):
@@ -301,6 +303,12 @@ class TestConnectionCheck(FakeGeoServerCase):
         self.assertIn("HTTP 502", message)
         self.assertNotIn("Check the URL", message)
         self.assertEqual(len(self.seen), 1)  # no other address was tried
+
+    def test_a_balancer_that_serves_only_geoserver_still_gives_the_base_url(self):
+        type(self).elsewhere = 503
+        status, message = self.check(self.base)
+        self.assertEqual(status, "Not the base URL")
+        self.assertIn(f"{self.base}/geoserver", message)
 
     # G3-2
     def test_a_proxy_that_refuses_is_named_and_its_reason_logged(self):

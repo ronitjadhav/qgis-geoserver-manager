@@ -2216,6 +2216,9 @@ class GeoServerMainDialog(
         method = getattr(getattr(error, "request", None), "method", None)
         if method in (None, "GET"):
             return False
+        upload = getattr(error.request, "body", None)
+        if hasattr(upload, "sent") and upload.sent < len(upload):
+            return False  # cut on its way: GeoServer did not get the file
         cause = error.args[0] if error.args else None
         return (
             isinstance(error, requests.exceptions.ReadTimeout)

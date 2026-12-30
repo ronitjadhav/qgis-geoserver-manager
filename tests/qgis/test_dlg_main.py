@@ -12,6 +12,7 @@ Usage from the repo root folder:
 """
 
 # standard library
+import io
 import json
 import re
 import threading
@@ -45,6 +46,7 @@ from geoserver_manager.gui.layer_tree import LayerTreeMenu
 from geoserver_manager.toolbelt.rest import (
     Abandoned,
     PartlySaved,
+    ProgressReader,
     UploadCancelled,
     summarise_body,
 )
@@ -592,6 +594,14 @@ class TestErrorText(unittest.TestCase):
                 error.request = requests.Request(method, "http://gs/rest/x").prepare()
                 text = GeoServerMainDialog._error_text(error)
                 self.assertEqual("may have made the change" in text, lost, text)
+        # An upload cut in the middle: GeoServer has a part of the file.
+        error = exceptions.ConnectionError(cut)
+        error.request = requests.Request("PUT", "http://gs/rest/x").prepare()
+        error.request.body = ProgressReader(io.BytesIO(b"1234"), 4)
+        error.request.body.read(3)
+        self.assertIn("was cut", GeoServerMainDialog._error_text(error))
+        error.request.body.read()
+        self.assertIn("may have made", GeoServerMainDialog._error_text(error))
 
     def test_the_web_server_in_front_of_geoserver_is_explained(self):
         page = "<html><head><title>413 Request Entity Too Large</title></head></html>"

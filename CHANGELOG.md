@@ -64,7 +64,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** When GeoServer is down behind a web server (HTTP 502, 503 or 504),
   the message says so. It said "Check the URL in Settings", but the URL was right.
 - **Fixed.** A save whose answer was lost says that GeoServer may have made the
-  change. It said "Failed", and the second try then said "already exists".
+  change. It said only "Failed", and the second try then said "already exists".
 - **Fixed.** An upload that the web server in front of GeoServer finds too large
   (HTTP 413) says who can raise the limit.
 - **Fixed.** Accents in a message from GeoServer are readable. *Forêt* was

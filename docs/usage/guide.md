@@ -46,8 +46,8 @@ your search, your page and the row you selected.
 
 Opening a form or a details view reads from the server first. If the server
 is slow to answer, a **Waiting for GeoServer** box appears, with **Cancel**.
-A server that went away never freezes QGIS. When a read takes many requests,
-such as a sort of a long list, the box shows its progress. A save waits the
+A server that went away never freezes QGIS. For some reads that take many
+requests, such as a sort of a long list, the box shows the progress. A save waits the
 same way. Its request is already sent, so after a **Cancel** the server can
 still apply it, and the tab reloads when GeoServer answers. Until then, the
 task list of QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit
@@ -673,7 +673,7 @@ The status line at the bottom of the dialog says what went wrong:
 | Certificate not trusted | this machine does not trust the TLS certificate | for a private CA, set `REQUESTS_CA_BUNDLE` (see [a private certificate authority](installation.md#a-private-certificate-authority)); untick the check only as a last resort |
 | Authentication failed | GeoServer refused the user name or password (HTTP 401) | check them in **Settings** |
 | Not allowed | the account is not allowed to use the REST API (HTTP 403): GeoServer accepted it, but no REST rule lets it in, or a proxy in front of GeoServer blocks `/rest` | ask a GeoServer administrator for REST access (`rest.properties`) |
-| GeoServer not available | a web server or a load balancer answered, but GeoServer behind it does not (HTTP 502, 503 or 504) | the URL is right: wait for GeoServer to start, or ask its administrator |
+| GeoServer not available | a web server or a load balancer answered, but GeoServer behind it does not (HTTP 502, 503 or 504) | wait for GeoServer to start, or ask its administrator. The URL is most likely right |
 | Not the base URL | the URL is another address of the server, such as the `…/geoserver/web/?0` of the web interface, a REST URL or an OWS URL | put the base URL the message names in **Settings** |
 | Redirected | the address sends every request elsewhere, such as `http://` to `https://`; a save sent through a redirect can arrive empty | put the address the message names in **Settings** |
 | HTTP error *N* | something answered, but not the REST API | check the URL; it usually ends in `/geoserver` |
