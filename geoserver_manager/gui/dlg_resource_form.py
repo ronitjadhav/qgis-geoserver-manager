@@ -952,6 +952,11 @@ class ResourceFormDialog(QDialog):
             self.tr("Close")
         )
 
+    def refuse(self, text):
+        """Say in the form, in red, what is wrong; an empty text takes it back."""
+        self._validation_label.setText(text)
+        self._validation_label.setVisible(bool(text))
+
     def _on_accept(self):
         """Validate required fields before accepting."""
         self._validation_label.hide()
@@ -1004,8 +1009,7 @@ class ResourceFormDialog(QDialog):
                     text = self.tr("'{}' is required.")
                 if not pending:
                     text = text.format(field["label"])
-                self._validation_label.setText(text)
-                self._validation_label.show()
+                self.refuse(text)
                 return
 
         if self._validate is not None:
@@ -1014,7 +1018,6 @@ class ResourceFormDialog(QDialog):
             except Abandoned:
                 return  # the user stopped waiting: the form stays as it is
             except Exception as error:  # a refusal: say it, keep the input
-                self._validation_label.setText(str(error) or type(error).__name__)
-                self._validation_label.show()
+                self.refuse(str(error) or type(error).__name__)
                 return
         self.accept()

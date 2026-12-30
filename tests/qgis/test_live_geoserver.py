@@ -318,6 +318,30 @@ class TestLiveGeoServer(unittest.TestCase):
         wms = self.get(f"services/wms/workspaces/{WS}/settings.json")["wms"]
         self.assertEqual(wms["title"], "Live WMS")
 
+    def test_12_a_workspace_deleted_meanwhile_is_refused_in_the_form(self):
+        # GeoServer answers 200 to a missing workspace's service settings, and
+        # writes them into the server-wide ones (2.28.5 and 3.0.2).
+        name, path = f"{WS}_gone_{RUN}", "services/wms/settings.json"
+        before = self.get(path)
+
+        def put_back():
+            self.rest("delete", f"workspaces/{name}", accept=404)
+            if self.get(path) != before:
+                self.rest("put", path, json=before)
+
+        self.addCleanup(put_back)
+        self.rest("post", "workspaces.json", json={"workspace": {"name": name}})
+        row = self.row("Workspaces", name, workspace=None)
+
+        def deleted_meanwhile(form):
+            self.rest("delete", f"workspaces/{name}")
+            return {"wms_own": True, "wms_title": "Live, gone"}
+
+        with answering(deleted_meanwhile, refused="no longer on the server"):
+            self.dlg._show_workspace_info(row)
+        self.assertEqual(self.said(), [])
+        self.assertEqual(self.get(path), before)
+
     # -- Datastores ----------------------------------------------------------
 
     def test_20_add_a_directory_store(self):
@@ -377,6 +401,25 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_23_reset_the_directory_store(self):
         self.dlg._reset_datastore(self.row("Datastores", "shapes"))
         self.assertEqual(self.said(), ["'shapes' reset: GeoServer re-reads it."])
+
+    def test_24_a_shapefile_that_is_not_there_is_said(self):
+        # GeoServer names its table from the path, without opening the file.
+        with answering(
+            {
+                "type": "Shapefile",
+                "workspace": WS,
+                "name": "no_file",
+                "file_url": "file:data/nope/no_file.shp",
+            }
+        ):
+            self.dlg._add_datastore()
+        created = list(self.banners)
+        self.banners.clear()
+        self.dlg._reset_datastore(self.row("Datastores", "no_file"))
+        for banners in (created, self.banners):
+            self.assertEqual([level for level, _text in banners], ["ok", "warning"])
+            self.assertIn(f"GeoServer cannot read '{WS}:no_file'", banners[1][1])
+        self.rest("delete", f"workspaces/{WS}/datastores/no_file")
 
     # -- Layers --------------------------------------------------------------
 
@@ -680,6 +723,14 @@ class TestLiveGeoServer(unittest.TestCase):
         # The layer still reads, with the SQL it had.
         self.assertIn("extra", self.features()[0]["properties"])
 
+    def capabilities(self):
+        return requests.get(
+            f"{URL}/{WS}/wms",
+            params={"service": "WMS", "version": "1.3.0", "request": "GetCapabilities"},
+            auth=AUTH,
+            timeout=60,
+        ).text
+
     def test_39c_serve_time_and_elevation(self):
         with answering(
             {
@@ -694,12 +745,7 @@ class TestLiveGeoServer(unittest.TestCase):
         ):
             self.dlg._show_layer_info(self.row("Layers", "live_view"))
         self.assertEqual(self.said(), ["Layer 'live_view' saved."])
-        capabilities = requests.get(
-            f"{URL}/{WS}/wms",
-            params={"service": "WMS", "version": "1.3.0", "request": "GetCapabilities"},
-            auth=AUTH,
-            timeout=60,
-        ).text
+        capabilities = self.capabilities()
         self.assertIn('<Dimension name="time" default="2026-01-06', capabilities)
         self.assertIn(">100.0/500.0/100.0</Dimension>", capabilities)
         # The SQL view is still there, beside the dimensions.
@@ -707,6 +753,29 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(
             keys, ["JDBC_VIRTUAL_TABLE", "cachingEnabled", "elevation", "time"]
         )
+
+    def test_39d_a_reference_geoserver_cannot_read_is_refused_in_the_form(self):
+        # GeoServer stores it with a 200, and the layer then leaves the
+        # capabilities.
+        for answer, refused in (
+            (
+                {"time_default": "NEAREST", "time_reference": "2026-01-03"},
+                "cannot read the reference value '2026-01-03'",
+            ),
+            (
+                {"time_default": "NEAREST", "time_reference": "2026-01-03T00:00:00Z"},
+                None,
+            ),
+            ({"time_default": "BUILTIN"}, None),
+        ):
+            with self.subTest(answer=answer):
+                self.banners.clear()
+                with answering(answer, refused=refused):
+                    self.dlg._show_layer_info(self.row("Layers", "live_view"))
+                self.assertEqual(
+                    self.said(), [] if refused else ["Layer 'live_view' saved."]
+                )
+                self.assertIn('<Dimension name="time"', self.capabilities())
 
     # -- Layer groups --------------------------------------------------------
 
