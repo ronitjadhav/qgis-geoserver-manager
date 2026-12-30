@@ -9,6 +9,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   plus sign in its name were refused.
 - **Fixed.** On GeoServer Cloud, a layer, layer group, style or store with a
   space in its name did not open. It could not be saved or deleted either.
+- **Changed.** Lists load faster from a GeoServer that uses HTTPS or is far
+  away. The requests of a list now share their connections. Before, each one
+  opened its own.
 
 ## 1.1.0 - 2026-12-03
 
