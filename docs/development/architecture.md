@@ -57,9 +57,11 @@ PyQt5 **and** PyQt6 through `qgis.PyQt`.
   `self._detail_columns`. `_show_page` then fetches the pending cells of the 20 rows on screen, in the
   `_detail` slot. It writes them into the shared row lists in place.
   A row action, and a sort on a detail column, first complete the rows they need
-  (`_complete_rows`, from `_addressable` and `_on_header_clicked`). A late fill checks
+  (`_complete_rows`, from `_addressable` and `_on_header_clicked`). A row whose read failed
+  shows dashes, and `_complete_rows` asks for it again. A late fill checks
   `_table_generation`, so it never lands in another tab's table. The search box matches
-  the cells loaded so far. Measured: the Styles tab with 147 styles went from 158
+  the cells loaded so far, and says so (`_searched_in_part`). Enter completes every row
+  when nothing matched. Measured: the Styles tab with 147 styles went from 158
   requests to 31.
 - **Mutations (add / edit) run under `_run_action`**, with their requests in `_wait_for`.
   The user is waiting for the dialog they confirmed, but a hung server must not freeze
@@ -74,6 +76,9 @@ PyQt5 **and** PyQt6 through `qgis.PyQt`.
   (`toolbelt.rest.raw_rest` is `_raw_rest` for a client you hold).
 - **The table is paginated in Python** (`_page_size = 20`, `_all_rows` → `_filtered_rows` → one page).
   `_get_selected_rows()` maps a selected view row back through `_filtered_rows` by index.
+  The search, the page and the selected row belong to one tab of one connection (`_place`).
+  A reload of the same list keeps them, and finds the row again by its name. A row that the
+  search found by a detail column stays too (`_found`), until its new values are there.
 - **Server calls go through the helpers on the dialog**, never hand-rolled in a mixin:
 
   | Helper | Use it for |
