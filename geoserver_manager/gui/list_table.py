@@ -18,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QHeaderView,
+    QLineEdit,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -80,6 +81,7 @@ class ListTable(QWidget):
         self.table = QTableWidget(0, len(self._columns))
         self.table.setHorizontalHeaderLabels([c["label"] for c in self._columns])
         self.table.verticalHeader().setVisible(False)
+        self.table.setTabKeyNavigation(False)  # Tab goes to the next field
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         header = self.table.horizontalHeader()
@@ -183,7 +185,7 @@ class ListTable(QWidget):
                 if spec.get("placeholder"):  # what a blank cell means
                     cell.lineEdit().setPlaceholderText(spec["placeholder"])
                 cell.setEnabled(not self._read_only)
-                self.table.setCellWidget(index, column, cell)
+                self._place(index, column, cell)
             elif kind == "spin":
                 cell = QSpinBox()
                 # One below the minimum is "no value", shown as none_text:
@@ -197,11 +199,22 @@ class ListTable(QWidget):
                 cell.setSpecialValueText(spec.get("none_text", "-"))
                 cell.setValue(cell.minimum() if number is None else number)
                 cell.setReadOnly(self._read_only)
-                self.table.setCellWidget(index, column, cell)
+                self._place(index, column, cell)
             else:
                 self.table.setItem(
                     index, column, QTableWidgetItem("" if value is None else str(value))
                 )
+            if column:  # Qt does not measure a widget that comes after its row
+                self.table.resizeColumnToContents(column)
+
+    def _place(self, index, column, cell):
+        """Put an editor in a cell, with the column's name for a screen reader."""
+        for part in (cell, *cell.findChildren(QLineEdit)):
+            part.setAccessibleName(self._columns[column]["label"])
+        cells = self.table.viewport().findChildren((QComboBox, QSpinBox))
+        self.table.setCellWidget(index, column, cell)
+        # Tab reached the editor of a new row only after Save and Cancel.
+        self.setTabOrder(cells[-1] if cells else self.table, cell)
 
     def _cell(self, index, column):
         widget = self.table.cellWidget(index, column)

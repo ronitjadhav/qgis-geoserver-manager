@@ -94,6 +94,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   size too.
 - **Fixed.** The selected entry of the list on the left does not jump to the
   right.
+- **Fixed.** The help texts of the forms can be read in the dark themes of QGIS,
+  *Night Mapping* and *Blend of Gray*. They had almost the colour of the window.
+- **Fixed.** In a form, **Tab** goes to the next field, except in a code editor.
+  It typed a tab into an abstract, and never came out of a list of keywords, a
+  table or the parameters of a store.
+- **Fixed.** A form grows when a choice shows more fields, such as the type of a
+  datastore. They were below its lower edge.
+- **Fixed.** The **Style** column of a new layer group shows the style. It was a
+  few letters wide after you added a layer.
+- **Changed.** The editors for a SQL view, for a pasted style and for the
+  parameter filters of a tile cache use the height of the form. They stopped at
+  a few lines, however large the form was.
+- **Changed.** A click on the label of a check box ticks it, and a screen reader
+  gets the label and the help text of each field.
 
 ## 1.1.0 - 2026-12-03
 
