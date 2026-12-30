@@ -12,6 +12,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Changed.** Lists load faster from a GeoServer that uses HTTPS or is far
   away. The requests of a list now share their connections. Before, each one
   opened its own.
+- **Fixed.** **Add to QGIS** and **Preview** find a layer right after it is
+  published. QGIS kept the earlier list of the workspace's layers, for WFS a
+  minute and for WMTS a day, so the new layer was "not found".
+- **Fixed.** A layer or a layer group added as WMS comes in the CRS of the
+  project, when GeoServer can draw it there. It always came in EPSG:4326, so
+  QGIS stretched its labels and broke its thin lines.
+- **Fixed.** A layer added as WMTS takes an image format and a gridset that its
+  tile cache has. It always asked for PNG in EPSG:900913. So a layer cached
+  only as JPEG, or only in a national grid, was added and stayed empty.
 
 ## 1.1.0 - 2026-12-03
 

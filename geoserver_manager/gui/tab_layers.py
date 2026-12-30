@@ -10,9 +10,18 @@ Used as a mixin for GeoServerMainDialog.
 import math
 import re
 import threading
+from contextlib import contextmanager
 from urllib.parse import quote, unquote, urlencode, urlsplit
 
-from qgis.core import QgsDataSourceUri, QgsProject, QgsRasterLayer, QgsVectorLayer
+from qgis.core import (
+    Qgis,
+    QgsDataSourceUri,
+    QgsNetworkAccessManager,
+    QgsProject,
+    QgsRasterLayer,
+    QgsSettings,
+    QgsVectorLayer,
+)
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QUrl
 from qgis.PyQt.QtGui import QDesktopServices
 from qgis.PyQt.QtWidgets import QApplication, QDialog, QMessageBox
@@ -25,6 +34,7 @@ from geoserver_manager.toolbelt.payload import (
     GEOMETRY_TYPES,
     TIME_UNITS,
     VIEW_FIELDS,
+    as_list,
     bbox_text,
     dimension_attributes,
     dimension_form_values,
@@ -57,7 +67,8 @@ _PROJECTION_POLICIES = ("FORCE_DECLARED", "REPROJECT_TO_DECLARED", "NONE")
 # GeoWebCache, which caches EPSG:900913 and EPSG:4326 for every layer by default.
 PROTOCOLS = ("WMS", "WFS", "WMTS")
 
-_WMTS_TILE_MATRIX_SET = "EPSG:900913"
+# What to ask of a tile cache when it has them: an image format, a gridset.
+_TILES = ("image/png", "EPSG:900913")
 # GeoServer's own Layer Preview page renders at 768 px on the long side.
 _PREVIEW_SIZE = 768
 # The first row of a page reads a workspace's WMTS stores; the rows fanned out
@@ -67,6 +78,43 @@ _WMTS_READ = threading.Lock()
 # GeoServer's layer types, as /rest/layers writes them. The Type column
 # carries them verbatim: they decide which resource a row's actions talk to.
 VECTOR, RASTER, WMS, WMTS = "VECTOR", "RASTER", "WMS", "WMTS"
+
+# The layers being built, and QGIS's WFS setting before the first of them. Cancel
+# does not stop a build, so the next one can run beside it.
+_FRESH_LOCK = threading.Lock()
+_fresh = {"builds": 0, "stored": None}
+
+
+@contextmanager
+def _fresh_capabilities(base):
+    """Make QGIS read a service's capabilities again for the layers built here.
+
+    QGIS keeps those of WMS and WMTS on disk for a day, those of WFS in memory
+    for a minute (3.40 to 4.2). A layer published since then was "not found".
+    """
+    cache = QgsNetworkAccessManager.instance().cache()
+    for request in (  # as QGIS writes them
+        "ows?SERVICE=WMS&REQUEST=GetCapabilities",
+        "ows?SERVICE=WFS&REQUEST=GetCapabilities&ACCEPTVERSIONS=2.0.0,1.1.0,1.0.0",
+        "gwc/service/wmts?REQUEST=GetCapabilities&SERVICE=WMS&REQUEST=GetCapabilities",
+    ):
+        cache.remove(QUrl(f"{base}/{request}"))
+    settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+    with _FRESH_LOCK:
+        if not _fresh["builds"]:
+            _fresh["stored"] = settings.value(key)
+            settings.setValue(key, 0)
+        _fresh["builds"] += 1
+    try:
+        yield
+    finally:
+        with _FRESH_LOCK:
+            _fresh["builds"] -= 1
+            if not _fresh["builds"]:
+                if _fresh["stored"] is None:
+                    settings.remove(key)
+                else:
+                    settings.setValue(key, _fresh["stored"])
 
 
 # Every user-visible string in this file goes through translate() with this
@@ -1607,20 +1655,26 @@ class LayerTabMixin:
 
     # -- Add to QGIS ----------------------------------------------------------
 
-    def _server_layer(self, protocol, qualified_name, title):
+    def _server_layer(self, protocol, qualified_name, title, crs=None):
         """A QGIS layer of one of this server's layers, as WMS, WMTS or WFS.
 
         The constructor reads the capabilities: a request, so build it in a
         worker (_fetch). It may be invalid; _valid_layer() makes that an error.
         A WFS layer is refused first when its capabilities point elsewhere.
+
+        `crs` is the project's, read on the GUI thread. A WMS asks for its images
+        in it when GeoServer draws them right there. In another one QGIS warps
+        every image: letters came out narrower and thin lines broke.
         """
         settings = self.plg_settings.get_plg_settings()
+        workspace = qualified_name.rpartition(":")[0]
+        tiles = _TILES
         if protocol == "WFS":
-            self._refuse_foreign_wfs(
-                qualified_name.rpartition(":")[0], settings.geoserver_url
-            )
+            self._refuse_foreign_wfs(workspace, settings.geoserver_url)
+        elif protocol == "WMTS":
+            tiles = self._tiles_offered(qualified_name, crs)
 
-        def build(qualified_tiles=False):
+        def build(crs="EPSG:4326", qualified_tiles=False):
             uri, provider = self._layer_uri(
                 protocol,
                 settings.geoserver_url,
@@ -1630,11 +1684,21 @@ class LayerTabMixin:
                 # worker, and the auth database is the GUI thread's.
                 (settings.geoserver_username, settings.geoserver_password),
                 qualified_tiles=qualified_tiles,
+                crs=crs,
+                tiles=tiles,
             )
             layer_class = QgsVectorLayer if provider == "WFS" else QgsRasterLayer
             return layer_class(uri, title, provider)
 
-        layer = build()
+        with _fresh_capabilities(self._service_base(settings.geoserver_url, workspace)):
+            layer = build()
+            if (
+                protocol == "WMS"
+                and crs is not None
+                and layer.isValid()
+                and self._draws_in(crs, workspace, layer.extent())
+            ):
+                layer = build(crs.authid())  # QGIS has the capabilities now
         if (
             protocol == "WMTS"
             and self.gs_cloud
@@ -1648,6 +1712,73 @@ class LayerTabMixin:
             # replace its error with "ws:layer not found".
             layer = build(qualified_tiles=True)
         return layer
+
+    def _tiles_offered(self, qualified_name, crs):
+        """(image format, gridset) for the WMTS of a layer, as its tile cache has.
+
+        QGIS calls a layer valid that asks for others, and draws nothing. The
+        project's own gridset comes first: QGIS warps the tiles of any other.
+        """
+        try:
+            cached = self._gwc_layer_detail(qualified_name)
+            formats = [str(name) for name in as_list(cached.get("mimeFormats"))]
+            grids = [grid["gridSetName"] for grid in as_list(cached.get("gridSubsets"))]
+        except Exception as error:  # a non-administrator may not read it
+            self.log(f"Could not read the tile cache of {qualified_name}: {error}")
+            return _TILES
+        images = [name for name in formats if name.startswith("image/")]
+        if formats and not images:
+            raise RuntimeError(
+                translate(
+                    "LayerTabMixin",
+                    "Its tile cache has no images, only {}. Add the layer as WMS.",
+                ).format(", ".join(formats))
+            )
+
+        def best(offered, *wanted):
+            names = (name for name in (*wanted, *offered) if name in offered)
+            return next(names, wanted[-1])
+
+        image, gridset = _TILES
+        own = crs.authid() if crs and not crs.isGeographic() else None
+        return best(images, image), best(grids, own, gridset)
+
+    def _draws_in(self, crs, workspace, extent):
+        """Whether GeoServer draws a layer of this WGS 84 extent right in `crs`."""
+        east, north = Qgis.CrsAxisDirection.East, Qgis.CrsAxisDirection.North
+        if (
+            not crs.authid().startswith("EPSG:")
+            or crs.isGeographic()  # EPSG:4326 looks the same
+            # QGIS turns the images of one that counts to the west or the south.
+            or crs.axisOrdering() not in ([east, north], [north, east])
+            # GeoServer cuts a UTM map 45 degrees from the middle of its zone.
+            or not crs.bounds().buffered(30).contains(extent)
+        ):
+            return False
+        # The capabilities list codes that GeoServer cannot decode. Asked for a map
+        # without a layer, it refuses such a code before the missing layer.
+        # TODO(#1): get_map() wants a layer, and reads the capabilities first.
+        endpoints = self.gs.ows_service.ows_endpoints
+        path = endpoints.workspace_wms(workspace) if workspace else endpoints.wms()
+        params = {
+            "service": "WMS",
+            "version": "1.3.0",
+            "request": "GetMap",
+            "crs": crs.authid(),
+            "width": 1,
+            "height": 1,
+        }
+        try:
+            return "LayerNotDefined" in self._raw_rest("get", path, params=params).text
+        except Exception as error:  # the layer is there, in EPSG:4326
+            self.log(f"GeoServer did not say whether it draws {crs.authid()}: {error}")
+            return False
+
+    @staticmethod
+    def _service_base(base_url, workspace):
+        """The address of a workspace's own services, or of the global ones."""
+        base = base_url.rstrip("/")
+        return f"{base}/{quote(workspace, safe='')}" if workspace else base
 
     def _refuse_foreign_wfs(self, workspace_name, base_url):
         """Refuse a WFS whose capabilities send QGIS to another address.
@@ -1690,6 +1821,8 @@ class LayerTabMixin:
         authcfg="",
         credentials=("", ""),
         qualified_tiles=False,
+        crs="EPSG:4326",
+        tiles=_TILES,
     ):
         """Provider URI for one GeoServer layer. Returns (uri, provider_key).
 
@@ -1714,11 +1847,12 @@ class LayerTabMixin:
         `qualified_tiles` asks a workspace's WMTS endpoint for the qualified
         name: GeoServer Cloud 3.0.2 lists every layer there qualified, where
         GeoServer and Cloud 2.28.6 list that workspace's layers bare.
+
+        `crs` is for the images of WMS only: a WFS and a WMTS bring their own.
+        `tiles` is for WMTS only: the image format and the gridset.
         """
-        base = base_url.rstrip("/")
         workspace, _, name = qualified_name.rpartition(":")
-        if workspace:
-            base = f"{base}/{quote(workspace, safe='')}"
+        base = LayerTabMixin._service_base(base_url, workspace)
         username, password = credentials
         if authcfg:
             auth = f"&authcfg={authcfg}"
@@ -1731,17 +1865,18 @@ class LayerTabMixin:
             auth = ""
         if protocol == "WMS":
             return (
-                f"crs=EPSG:4326&format=image/png&layers={name}&styles="
+                f"crs={crs}&format=image/png&layers={name}&styles="
                 f"&url={base}/ows&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
                 "wms",
             )
         if protocol == "WMTS":
-            # No crs= here: the tile matrix set fixes it (EPSG:900913), and a
+            image, gridset = tiles
+            # No crs= here: the tile matrix set fixes it, and a
             # crs=EPSG:4326 alongside made QGIS accept the layer and reproject
             # every tile on the fly (measured on 2.28.5 / QGIS 3.44).
             return (
-                f"format=image/png&layers={qualified_name if qualified_tiles else name}&styles="
-                f"&tileMatrixSet={_WMTS_TILE_MATRIX_SET}"
+                f"format={image}&layers={qualified_name if qualified_tiles else name}&styles="
+                f"&tileMatrixSet={gridset}"
                 f"&url={base}/gwc/service/wmts?REQUEST=GetCapabilities"
                 f"&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
                 "wms",
@@ -1930,10 +2065,11 @@ class LayerTabMixin:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         protocol = dlg.get_values()["protocol"]
+        crs = QgsProject.instance().crs()
 
         def build():
             return self._valid_layer(
-                self._server_layer(protocol, f"{ws_name}:{name}", name)
+                self._server_layer(protocol, f"{ws_name}:{name}", name, crs)
             )
 
         # Built and checked here, not through iface.addRasterLayer(), so an

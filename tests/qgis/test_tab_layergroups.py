@@ -12,7 +12,11 @@ Usage from the repo root folder:
 import json
 from unittest.mock import patch
 
-from qgis.core import QgsCoordinateTransformContext, QgsRectangle
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsCoordinateTransformContext,
+    QgsRectangle,
+)
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -1040,21 +1044,36 @@ class TestDeleteAndAddToQgis(unittest.TestCase):
             def isValid(inner):
                 return True
 
+            def extent(inner):
+                return "the extent"
+
         self.dlg.plg_settings = FakePrefs(credentials=("", ""), auth_cfg_id="abc123")
+        crs = QgsCoordinateReferenceSystem("EPSG:2154")
+        drawn = []
+        self.dlg._draws_in = lambda *args: drawn.append(args) or len(drawn) == 3
         with (
             patch.object(tab_layers, "QgsRasterLayer", FakeLayer),
             patch.object(tab_layergroups.QgsProject, "instance") as instance,
         ):
+            instance().crs.return_value = crs
             self.dlg._add_group_to_qgis(["tasmania", GLOBAL, "SINGLE", "2"])
             self.dlg._add_group_to_qgis(["roads_group", "topp", "CONTAINER", "1"])
-        self.assertEqual(instance.call_count, 2)
+            self.dlg._add_group_to_qgis(["tasmania", GLOBAL, "SINGLE", "2"])
+        self.assertEqual(instance().addMapLayer.call_count, 3)
+        self.assertEqual(
+            drawn, [(crs, workspace, "the extent") for workspace in ("", "topp", "")]
+        )
+        self.assertEqual(
+            [uri.partition("&")[0] for uri, _name, _provider in built],
+            ["crs=EPSG:4326"] * 3 + ["crs=EPSG:2154"],
+        )
         self.assertIn("layers=tasmania&", built[0][0])  # global: the bare name
         self.assertIn("url=http://gs.example.org/geoserver/ows&", built[0][0])
         # a workspace group: bare too, on its workspace's own service
         self.assertIn("layers=roads_group&", built[1][0])
         self.assertIn("url=http://gs.example.org/geoserver/topp/ows&", built[1][0])
         self.assertIn("authcfg=abc123", built[0][0])
-        self.assertEqual([provider for _uri, _name, provider in built], ["wms", "wms"])
+        self.assertEqual({provider for _uri, _name, provider in built}, {"wms"})
 
 
 class TestPreviewInBrowser(unittest.TestCase):

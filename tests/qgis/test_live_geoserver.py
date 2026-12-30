@@ -23,7 +23,13 @@ from contextlib import ExitStack, contextmanager
 from unittest.mock import patch
 
 import requests
-from qgis.core import QgsProject
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsMapRendererParallelJob,
+    QgsMapSettings,
+    QgsProject,
+)
+from qgis.PyQt.QtCore import QCoreApplication, QSize, Qt
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QSpinBox
 from qgis.testing import start_app, unittest
 
@@ -555,20 +561,52 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_37_add_the_layer_to_qgis(self):
         for protocol in ("WFS", "WMS", "WMTS"):
             with self.subTest(protocol=protocol):
-                before = set(QgsProject.instance().mapLayers())
-                with answering({"protocol": protocol}):
-                    self.dlg._add_layer_to_qgis(self.row("Layers", "archsites"))
-                self.said()
-                added = [
-                    layer
-                    for layer_id, layer in QgsProject.instance().mapLayers().items()
-                    if layer_id not in before
-                ]
-                self.added_to_qgis.extend(added)
-                self.assertEqual(len(added), 1)
-                self.assertTrue(added[0].isValid())
+                layer = self.add_to_qgis("archsites", protocol)
                 if protocol == "WFS":
-                    self.assertGreater(added[0].featureCount(), 0)
+                    self.assertGreater(layer.featureCount(), 0)
+
+    def test_37b_a_wms_is_drawn_whatever_the_projects_crs_is(self):
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        # GeoServer lists EPSG:6933 in its capabilities, and cannot decode it.
+        for own, images in (("EPSG:3857",) * 2, ("EPSG:6933", "EPSG:4326")):
+            with self.subTest(crs=own):
+                crs = QgsCoordinateReferenceSystem(own)
+                project.setCrs(crs)
+                layer = self.add_to_qgis("archsites", "WMS")
+                self.assertEqual(layer.crs().authid(), images)
+                self.assertTrue(self.draws(layer, crs))
+
+    def draws(self, layer, crs):
+        """Whether QGIS draws anything of the layer on a map in this CRS."""
+        settings = QgsMapSettings()
+        settings.setLayers([layer])
+        settings.setDestinationCrs(crs)
+        settings.setExtent(settings.layerExtentToOutputExtent(layer, layer.extent()))
+        settings.setOutputSize(QSize(60, 60))
+        settings.setBackgroundColor(Qt.GlobalColor.transparent)
+        job = QgsMapRendererParallelJob(settings)
+        job.start()
+        while job.isActive():
+            QCoreApplication.processEvents()
+        image = job.renderedImage()
+        points = [(x, y) for x in range(60) for y in range(60)]
+        return any(image.pixelColor(*at).alpha() for at in points)
+
+    def add_to_qgis(self, name, protocol):
+        before = set(QgsProject.instance().mapLayers())
+        with answering({"protocol": protocol}):
+            self.dlg._add_layer_to_qgis(self.row("Layers", name))
+        self.said()
+        added = [
+            layer
+            for layer_id, layer in QgsProject.instance().mapLayers().items()
+            if layer_id not in before
+        ]
+        self.added_to_qgis.extend(added)
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].isValid())
+        return added[0]
 
     def features(self, **params):
         """The SQL view's features over WFS, or GeoServer's refusal."""
@@ -622,6 +660,13 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertIsInstance(self.features(viewparams="n:3) AS g; --"), str)
         box = self.view()["latLonBoundingBox"]
         self.assertTrue(7 < box["minx"] < box["maxx"] < 8, box)
+
+    def test_38b_add_the_new_layer_to_qgis(self):
+        # Published after test_37 read the workspace's capabilities: QGIS kept
+        # those and did not find it.
+        for protocol in ("WFS", "WMS", "WMTS"):
+            with self.subTest(protocol=protocol):
+                self.add_to_qgis("live_view", protocol)
 
     def test_39_edit_the_sql_view(self):
         # As the web interface can leave it: another client's metadata entry,
@@ -811,8 +856,9 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(forms.shown[0]["gridset"], GRIDSET)
         self.assertEqual(forms.shown[0]["srs"], "EPSG:26713")
 
-    def cache_in(self, gridsets):
-        with answering({"gridsets": [[name, None, None] for name in gridsets]}):
+    def cache_in(self, gridsets, **more):
+        gridsets = [[name, None, None] for name in gridsets]
+        with answering({"gridsets": gridsets, **more}):
             self.dlg._show_gwc_layer_info(self.row("Tile Cache", LAYER))
         self.said()
         self.banners.clear()
@@ -847,8 +893,15 @@ class TestLiveGeoServer(unittest.TestCase):
         # Deleted in use, it would turn the WMTS capabilities into a 400.
         self.assertFalse(self.gone_gwc(GRIDSET))
 
+    def test_55b_a_wmts_asks_for_what_the_tile_cache_has(self):
+        # PNG in EPSG:900913 gave a valid layer that drew nothing.
+        self.cache_in([GRIDSET], formats=["image/jpeg"])
+        layer = self.add_to_qgis("archsites", "WMTS")
+        self.assertEqual(layer.crs().authid(), "EPSG:26713")
+        self.assertTrue(self.draws(layer, layer.crs()))
+
     def test_56_an_unused_gridset_is_deleted(self):
-        self.cache_in(["EPSG:4326", "EPSG:900913"])
+        self.cache_in(["EPSG:4326", "EPSG:900913"], formats=["image/png", "image/jpeg"])
         self.dlg._delete_gridset(GRIDSET)
         self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' deleted."])
         self.assertTrue(self.gone_gwc(GRIDSET))
