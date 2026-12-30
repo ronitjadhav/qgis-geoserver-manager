@@ -158,9 +158,11 @@ A coverage store holds raster data, such as a GeoTIFF.
 
 The last source uploads your raster. The plugin writes it to a compressed
 GeoTIFF first, unless it already is a plain local GeoTIFF. GeoServer then
-creates the store, the coverage and the layer in one request. Tick
-**Replace it if it already exists** to overwrite an earlier upload. The form
-refuses a layer without an EPSG code before anything is sent.
+creates the store, the coverage and the layer in one request. The name, the
+title and the abstract follow the raster you pick, until you edit them. Tick
+**Replace it if it already exists** to overwrite an earlier upload. The
+plugin then also empties the tile cache of the layer. The form refuses a
+layer without an EPSG code before anything is sent.
 
 **Click a name** to edit a store: its name, URL, description, and whether it
 is enabled. A rename keeps its coverages and layers. After a save, a warning
@@ -234,6 +236,21 @@ dropped (*Rivière* becomes *Riviere*). The plugin reprojects a vector whose CRS
 no EPSG code to EPSG:4326 on the way. It refuses a raster in such a CRS
 instead, because rasters are uploaded as they are: reproject the raster in
 QGIS first.
+
+The form takes the name, the title, the abstract and the keywords from the
+QGIS layer. They follow the layer you pick, until you edit them.
+
+Tick **Replace it if it already exists** to upload the data of a layer again.
+The plugin then empties the tile cache of the layer, so that maps show the
+new data. A layer group keeps its own tiles: truncate them in the
+**Tile Cache** tab. A vector layer keeps the title, the abstract and the
+keywords it has on the server, unless you type new ones. GeoServer resets the
+title and the keywords of a raster, so the form sends those of QGIS again.
+
+A field name such as *Pop 2020* or *2020_pop* breaks WFS: clients such as
+QGIS read nothing of the layer. A style that uses the field can fail too. The
+plugin warns about these names after the upload. Use the letters a to z,
+digits and `_`, with a letter first.
 
 ### SQL views
 
@@ -561,11 +578,13 @@ Right-click a layer in the **Layers** panel of QGIS to find the
   appears in the table when it lands.
 - With several layers selected, the entry reads **Publish 3 layers to
   GeoServer…**. One short form asks for the workspace, **Replace** and the
-  style, and lists the name each layer gets. The layers then upload one
-  after another. The plugin reports a layer that fails, and skips it.
-  **Cancel** stops the rest, and a closing message says what was published
-  and what was not. The plugin refuses two layers that would get the same
-  GeoServer name before anything is sent: rename one in QGIS first.
+  style, and lists the name each layer gets. The title, the abstract and the
+  keywords of each layer come from QGIS too. A vector that the plugin
+  replaces keeps those of the server. The layers then upload one after
+  another. The plugin reports a layer that fails, and skips it. **Cancel**
+  stops the rest, and a closing message says what was published and what was
+  not. The plugin refuses two layers that would get the same GeoServer name
+  before anything is sent: rename one in QGIS first.
 
 For the two style entries, the plugin matches a layer loaded from the server
 through its source, and any other layer by its name.

@@ -24,6 +24,7 @@ from geoserver_manager.toolbelt.qgis_export import (
     geoserver_name,
     reprojection_target,
     require_crs,
+    wfs_refused_names,
 )
 from geoserver_manager.toolbelt.rest import Abandoned
 from geoserver_manager.toolbelt.sld import (
@@ -53,6 +54,26 @@ _SOURCE_FIELDS = {
 
 # The same reason as in tab_layers.py: translate() with this file's own class.
 translate = QCoreApplication.translate
+
+
+_NO_TEXTS = {"title": "", "abstract": "", "keywords": []}
+
+
+def _suggestions(layer, replace):
+    """The name, title, abstract and keywords a project layer has in QGIS.
+
+    With Replace, GeoServer keeps a vector's texts, edited there perhaps, so
+    none are suggested. It resets a raster's title and keywords (measured).
+    """
+    about = layer.metadata()
+    texts = {
+        "title": about.title() or layer.name(),
+        "abstract": about.abstract(),
+        "keywords": sum(about.keywords().values(), []),
+    }
+    if replace and not isinstance(layer, QgsRasterLayer):
+        texts = _NO_TEXTS
+    return {"name": geoserver_name(layer.name()), **texts}
 
 
 class LayerPublishMixin:
@@ -307,6 +328,7 @@ class LayerPublishMixin:
                 dlg, dlg.get_widget("qgis_layer").currentLayer()
             )
         else:
+            self._prefill_publish_name(dlg, None)
             self._refill_publish_combos(dlg)
 
     def _on_publish_layer_picked(self, dlg, layer):
@@ -316,14 +338,35 @@ class LayerPublishMixin:
 
     @staticmethod
     def _prefill_publish_name(dlg, layer):
-        """Suggest the GeoServer-safe form of the picked layer's name.
+        """Suggest the picked layer's name, title, abstract and keywords.
+
+        They follow the picked layer until the user edits them: the first
+        layer's name used to stay, and Replace then overwrote that layer.
+        `layer` is None for another source, which takes no text of a layer.
 
         Shared with the Coverage Stores tab's raster upload: every mixin is
         on the same dialog.
         """
-        widget = dlg.get_widget("name")
-        if layer is not None and not widget.text().strip():
-            widget.setText(geoserver_name(layer.name()))
+        last, shown = dlg.property("suggested") or {}, dlg.get_values()
+        offered = _NO_TEXTS
+        if layer is not None:
+            offered = _suggestions(layer, shown.get("replace"))
+
+        def untouched(key, value):
+            if key in last and (shown[key] or key != "name"):
+                return shown[key] == last[key]
+            return shown[key] in ("", [], value)  # a name is never left empty
+
+        taken = {
+            key: value
+            for key, value in offered.items()
+            if key in shown and untouched(key, value)
+        }
+        dlg.set_values(taken)
+        shown = dlg.get_values()  # as the form trims them
+        dlg.setProperty(
+            "suggested", {**offered, **last, **{key: shown[key] for key in taken}}
+        )
 
     def _refill_publish_combos(self, dlg, workspace=None, datastore=None):
         """Cascade: workspace -> its datastores -> the store's unpublished tables.
@@ -432,6 +475,11 @@ class LayerPublishMixin:
         dlg.on_value_changed(
             "source", lambda source: self._on_publish_source_changed(dlg, source)
         )
+        dlg.get_widget("replace").toggled.connect(
+            lambda: self._prefill_publish_name(
+                dlg, dlg.get_widget("qgis_layer").currentLayer()
+            )
+        )
         dlg.get_widget("qgis_layer").layerChanged.connect(
             lambda layer: self._on_publish_layer_picked(dlg, layer)
         )
@@ -444,6 +492,8 @@ class LayerPublishMixin:
                 dlg.set_values({"datastore": typed["datastore"]})
                 if typed["source"] == _SOURCE_TABLE:
                     dlg.set_values({"table": typed["table"]})
+            else:  # a text the user had emptied stays empty
+                dlg.set_values({key: typed[key] for key in _NO_TEXTS})
         elif layer is not None:
             # The layer first: switching the source prefills the name from
             # whichever layer the combo shows at that moment. The table
@@ -531,6 +581,8 @@ class LayerPublishMixin:
         listing = "\n".join(
             f"  • {layer.name()} → {name}" for layer, name in zip(layers, names)
         )
+        # Read now, like the names: a later edit in QGIS is ignored.
+        texts = {name: _suggestions(layer, False) for layer, name in zip(layers, names)}
         dlg = ResourceFormDialog(
             title=translate(
                 "LayerPublishMixin", "Publish %n Layer(s)", None, len(layers)
@@ -539,7 +591,8 @@ class LayerPublishMixin:
                 "LayerPublishMixin",
                 "The plugin uploads each layer on its own, under the name shown: a "
                 "vector as a GeoPackage datastore, a raster as a GeoTIFF coverage "
-                "store."
+                "store. The title, the abstract and the keywords come from QGIS "
+                "too. A vector that it replaces keeps those of the server."
                 "\n\n{}",
             ).format(listing),
             fields=fields,
@@ -636,9 +689,15 @@ class LayerPublishMixin:
 
             def start():
                 try:
+                    if values["replace"] and not isinstance(layer, QgsRasterLayer):
+                        path = self._layers_url(f"{values['workspace']}:{name}")
+                        exists = self.gs.rest_service.resource_exists
+                        if self._wait_for(lambda: exists(path)):
+                            texts[name] = _NO_TEXTS  # GeoServer keeps its own
                     started.append(
                         self._publish_qgis_layer(
                             {
+                                **texts[name],
                                 "workspace": values["workspace"],
                                 # As listed and checked: a rename since then is ignored.
                                 "name": name,
@@ -739,6 +798,8 @@ class LayerPublishMixin:
         )
         failure = translate("LayerPublishMixin", "Failed to publish '{}'").format(name)
         abandoned = []  # a Cancel stopped the steps after the upload
+        stale = []  # why the tile cache kept the old data
+        refused = wfs_refused_names(layer.fields().names())
 
         def published(_result):
             # self.gs is still the client the upload used: a Refresh and a
@@ -801,6 +862,20 @@ class LayerPublishMixin:
                             name
                         )
                     )
+            if refused:
+                shown = ", ".join(f"'{field}'" for field in refused[:5])
+                if len(refused) > 5:
+                    shown += ", …"
+                self.show_warning_message(
+                    translate(
+                        "LayerPublishMixin",
+                        "WFS clients such as QGIS cannot read layer '{}' with these "
+                        "field names: {}. Rename them in QGIS (a to z, digits and _, "
+                        "a letter first), then publish again with Replace ticked.",
+                    ).format(name, shown)
+                )
+            for reason in stale:
+                self.show_warning_message(reason)
             # The user may have moved to another tab while it uploaded.
             self._reload_current_tab()
 
@@ -822,6 +897,9 @@ class LayerPublishMixin:
                 name,
             ),
             folder=folder,
+            after=lambda _client: stale.extend(
+                self._drop_old_tiles(ws_name, name, values)
+            ),
             on_done=upload_done if on_done is not None else None,
         )
 

@@ -13,6 +13,9 @@ GUI thread (invariant 9 in docs/development/invariants.md).
 import re
 import unicodedata
 
+# It only parses a field's name, and expat refuses entity expansion.
+import xml.etree.ElementTree as ElementTree  # nosec B405
+
 # A published layer's name ends up in XML element positions (a WFS type name is
 # an XML NCName) and in URLs, so only these characters are safe.
 _UNSAFE = re.compile(r"[^A-Za-z0-9_.-]")
@@ -44,6 +47,23 @@ def geoserver_name(text):
     elif cleaned[0].isdigit():
         cleaned = f"_{cleaned}"
     return cleaned
+
+
+def wfs_refused_names(names):
+    """The field names GeoServer cannot write as an XML element, as WFS does.
+
+    One of them makes every GML answer of the layer an exception (measured on
+    2.28.5 and 3.0.2): "Pop 2020", "2020", "100%", "km²". "é_accent" is fine.
+    A parser, as its table of letters is GeoServer's; a regex's is wider.
+    """
+
+    def allowed(name):
+        try:
+            return ElementTree.fromstring(f"<{name}/>").tag == name  # nosec B314
+        except ElementTree.ParseError:
+            return False
+
+    return [name for name in names if not allowed(name)]
 
 
 def require_crs(layer):
