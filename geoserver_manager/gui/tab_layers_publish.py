@@ -195,6 +195,7 @@ class LayerPublishMixin:
                 "label": translate("LayerPublishMixin", "Workspace"),
                 "type": "combo",
                 "options": workspace_names,
+                "default": self._last_workspace,
                 "required": True,
             },
             {

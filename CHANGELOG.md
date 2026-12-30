@@ -116,6 +116,12 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** The save of a layer group with many styles is faster: it reads the
   list of styles once, and no longer each style. With 10 styles on a server 50
   ms away, a new group is in the list after 1.1 seconds instead of 3.0.
+- **Changed.** **Create a Layer Group** offers the layers, groups and styles
+  that the chosen workspace can hold. It offered the layers of every
+  workspace, and none of the workspace's own styles.
+- **Changed.** **Upload a Style** suggests the name of the file or the layer.
+- **Changed.** A form that adds a store or publishes a layer starts in the
+  workspace of the last form you saved.
 
 ## 1.1.0 - 2026-12-03
 

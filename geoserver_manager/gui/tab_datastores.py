@@ -265,6 +265,7 @@ class DatastoreTabMixin:
                 "label": translate("DatastoreTabMixin", "Workspace"),
                 "type": "combo",
                 "options": workspace_names,
+                "default": self._last_workspace,
                 "required": True,
                 "read_only": edit_mode,
                 "help": translate(

@@ -690,6 +690,7 @@ class WorkspaceTabMixin:
             )
             if warning[0]:
                 self.show_warning_message(warning[0])
+            self._last_workspace = values["name"]
             self._load_workspaces()
 
     def _workspace_details(self, name):

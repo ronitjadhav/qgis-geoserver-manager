@@ -706,6 +706,7 @@ class CoverageStoreTabMixin:
                 "label": translate("CoverageStoreTabMixin", "Workspace"),
                 "type": "combo",
                 "options": list(workspace_names),
+                "default": self._last_workspace,
                 "required": True,
             },
             {
