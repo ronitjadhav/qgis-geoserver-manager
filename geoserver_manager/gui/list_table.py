@@ -68,10 +68,9 @@ class ListTable(QWidget):
         choices=(),
         ordered=False,
         read_only=False,
-        parent=None,
         unique=False,
     ):
-        super().__init__(parent)
+        super().__init__()
         self._columns = [dict(column) for column in columns]
         self._read_only = read_only
         self._unique = unique

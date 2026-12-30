@@ -85,24 +85,3 @@ def hint_colour(palette):
 def invalid_field_colour(palette):
     """Border colour marking a field the form will not accept."""
     return status_colour("error", palette)
-
-
-def contrast_ratio(first, second):
-    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white).
-
-    Used by the tests to assert the choices above stay readable in both
-    themes; kept here so the rule lives next to the colours it judges.
-    """
-
-    def luminance(colour):
-        channels = []
-        for value in (colour.redF(), colour.greenF(), colour.blueF()):
-            channels.append(
-                value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
-            )
-        red, green, blue = channels
-        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
-
-    first, second = QColor(first), QColor(second)
-    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
-    return (lighter + 0.05) / (darker + 0.05)

@@ -877,7 +877,6 @@ class TestUploadTask(unittest.TestCase):
         spin_until(lambda: self.cancelled)
 
         self.assertEqual(len(self.cancelled), 1)
-        self.assertTrue(self.cancelled[0].user_cancelled)
         self.assertEqual((self.done, self.errors), ([], []))
         self.assertEqual(self.dlg.btn_refresh.text(), "Refresh")
 

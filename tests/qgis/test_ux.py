@@ -23,12 +23,7 @@ from qgis.testing import start_app, unittest
 
 from geoserver_manager.gui import dlg_main
 from geoserver_manager.gui.tab_gwc import GwcTabMixin
-from geoserver_manager.gui.theme import (
-    contrast_ratio,
-    hint_colour,
-    is_dark,
-    status_colour,
-)
+from geoserver_manager.gui.theme import hint_colour, is_dark, status_colour
 from tests.qgis.sync_dialog import FakePrefs, SyncDialog
 
 TAB_MODULES = [
@@ -60,6 +55,23 @@ def english_plurals():
         yield
     finally:
         QCoreApplication.removeTranslator(translator)
+
+
+def contrast_ratio(first, second):
+    """WCAG contrast ratio between two colours, 1.0 (same) to 21.0 (black/white)."""
+
+    def luminance(colour):
+        channels = []
+        for value in (colour.redF(), colour.greenF(), colour.blueF()):
+            channels.append(
+                value / 12.92 if value <= 0.03928 else ((value + 0.055) / 1.055) ** 2.4
+            )
+        red, green, blue = channels
+        return 0.2126 * red + 0.7152 * green + 0.0722 * blue
+
+    first, second = QColor(first), QColor(second)
+    lighter, darker = sorted((luminance(first), luminance(second)), reverse=True)
+    return (lighter + 0.05) / (darker + 0.05)
 
 
 def palette_for(window, text):
