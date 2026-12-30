@@ -856,7 +856,7 @@ class LayerTabMixin:
         """Open a layer: an edit form for a vector or a raster, a view for a
         cascaded layer.
 
-        :param typed: the form's values GeoServer refused after it closed:
+        :param typed: values that fill the form in place of the server's:
             the form opens again with them, the server's state as `before`.
 
         Save sends one partial PUT with only what changed: GeoServer merges it
@@ -920,8 +920,11 @@ class LayerTabMixin:
             parent=self,
             validate=self._form_check(check),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_layer, row_data, before)
+
+    def _submit_layer(self, dlg, row_data, before):
+        """Save the edit form; `before` is what the server had."""
+        name, kind = row_data[0], row_data[2]
         after = dlg.get_values()
         if self._layer_changes(before, after, kind)[0] is None and not (
             self._view_changed(before, after) or self._dimensions_changed(before, after)
@@ -934,15 +937,13 @@ class LayerTabMixin:
                 lambda: self._save_layer(row_data, before, after)
             ),
             translate("LayerTabMixin", "Failed to save layer '{}'").format(name),
+            form=dlg,
         )
         if saved:
             self.show_success_message(
                 translate("LayerTabMixin", "Layer '{}' saved.").format(after["name"])
             )
             self._load_layers()
-        elif saved is False:
-            # Refused after the form closed: back in the form, as typed.
-            self._show_layer_info(row_data, typed=after)
 
     @staticmethod
     def _layer_changes(before, after, kind):
@@ -1339,8 +1340,10 @@ class LayerTabMixin:
             ok_label=translate("LayerTabMixin", "Set styles"),
             validate=lambda values: self._wanted_styles(values, choices),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_layer_styles, ws_name, name, choices, current, others)
+
+    def _submit_layer_styles(self, dlg, ws_name, name, choices, current, others):
+        """Set the styles the form picked, in place of `current` and `others`."""
         values = dlg.get_values()
         style = values.get("style", current)
         try:  # the form checked it already; a caller that skipped it did not
@@ -1368,6 +1371,7 @@ class LayerTabMixin:
         if self._run_action(
             lambda: self._wait_for_save(save),
             translate("LayerTabMixin", "Failed to set the styles of '{}'").format(name),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("LayerTabMixin", "Styles of '{}' saved.").format(name)
@@ -1481,9 +1485,10 @@ class LayerTabMixin:
             parent=self,
             ok_label=translate("LayerTabMixin", "Upload"),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_qgis_style, ws_name, name)
 
+    def _submit_qgis_style(self, dlg, ws_name, name):
+        """Upload the style of the project layer the form picked."""
         values = dlg.get_values()
         # The export reads a live QGIS layer, so it happens here on the GUI
         # thread, before the upload (invariant 9).
@@ -1494,6 +1499,7 @@ class LayerTabMixin:
                 layer.name()
             ),
             in_worker=False,
+            form=dlg,
         )
         if sld is None:
             return
@@ -1509,6 +1515,7 @@ class LayerTabMixin:
             translate("LayerTabMixin", "Failed to upload the style of '{}'").format(
                 layer.name()
             ),
+            form=dlg,
         ):
             return
         if not outcome.get("pushed"):

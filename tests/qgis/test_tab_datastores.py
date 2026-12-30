@@ -26,7 +26,7 @@ from geoserver_manager.gui.tab_datastores import (
     DatastoreTabMixin,
 )
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.sync_dialog import SyncDialog, refusal
 
 start_app()
 
@@ -563,6 +563,9 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
 
         class Editing(ResourceFormDialog):
             def exec(inner):
+                if refusal(inner):  # back after the save: give up
+                    self.errors.append(refusal(inner))
+                    return QDialog.DialogCode.Rejected
                 meanwhile(gs)
                 for key, text in typed.items():
                     inner.get_widget(key).setText(text)

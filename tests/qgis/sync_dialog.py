@@ -105,6 +105,11 @@ class FakePrefs:
         return True
 
 
+def refusal(form):
+    """Why the form was not accepted, or its save refused; "" when it was not."""
+    return "" if form._validation_label.isHidden() else form._validation_label.text()
+
+
 def answer_next_box(button, seen):
     """Press `button` on the next modal message box, noting its text and format."""
     tries = []

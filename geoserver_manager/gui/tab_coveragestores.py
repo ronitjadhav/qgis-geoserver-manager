@@ -21,7 +21,6 @@ from pathlib import Path
 
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QDialog
 
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog, as_typed
 from geoserver_manager.gui.scope import PENDING
@@ -352,8 +351,10 @@ class CoverageStoreTabMixin:
                 lambda values: self._check_store_rename(ws_name, name, values["name"])
             ),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_coverage_store, ws_name, name, before)
+
+    def _submit_coverage_store(self, dlg, ws_name, name, before):
+        """Save the edit form; `before` is what the server had."""
         after = dlg.get_values()
         body = changed(as_typed(before), after, _STORE_EDITS)
         if not body:
@@ -365,6 +366,7 @@ class CoverageStoreTabMixin:
             translate(
                 "CoverageStoreTabMixin", "Failed to save coverage store '{}'"
             ).format(name),
+            form=dlg,
         ):
             saved = after["name"]
             self.show_success_message(
@@ -657,9 +659,10 @@ class CoverageStoreTabMixin:
                 )
             ),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_coverage, ws_name, store_name)
 
+    def _submit_coverage(self, dlg, ws_name, store_name):
+        """Publish the coverage the form picked."""
         values = dlg.get_values()
         published_name = values["name"] or values["native_name"]
 
@@ -680,6 +683,7 @@ class CoverageStoreTabMixin:
             translate("CoverageStoreTabMixin", "Failed to publish '{}'").format(
                 values["native_name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("CoverageStoreTabMixin", "'{}' published as a layer.").format(
@@ -833,21 +837,25 @@ class CoverageStoreTabMixin:
             lambda layer: self._prefill_publish_name(dlg, layer)
         )
         self._on_store_type_changed(dlg, GEOTIFF)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_coverage_store)
 
+    def _submit_new_coverage_store(self, dlg):
+        """Create the store of the Add form, or start its upload."""
         values = dlg.get_values()
         if values["type"] == QGIS_RASTER:
+            if not self._upload_slot_free(dlg):
+                return
             # The checks and the export raise here; the upload reports itself.
             self._run_action(
                 lambda: self._publish_qgis_raster(values),
                 translate(
                     "CoverageStoreTabMixin", "Failed to publish raster '{}'"
                 ).format(geoserver_name(values["name"])),
+                form=dlg,
             )
             return
         if values["type"] == MOSAIC_ZIP:
-            self._upload_mosaic_zip(values)
+            self._upload_mosaic_zip(values, dlg)
             return
         if self._run_action(
             lambda: self._wait_for_save(
@@ -856,6 +864,7 @@ class CoverageStoreTabMixin:
             translate(
                 "CoverageStoreTabMixin", "Failed to create coverage store '{}'"
             ).format(values["name"]),
+            form=dlg,
         ):
             self.show_success_message(
                 translate(
@@ -929,7 +938,7 @@ class CoverageStoreTabMixin:
                 )
             )
 
-    def _upload_mosaic_zip(self, values):
+    def _upload_mosaic_zip(self, values, form=None):
         """Create an ImageMosaic store from a properties ZIP, streamed in a task.
 
         The archive holds granules, so it can be hundreds of MB: it goes through
@@ -940,7 +949,7 @@ class CoverageStoreTabMixin:
         only. A file-like body would let the library stream it. Until then this
         is its PUT (…/file.imagemosaic?configure=none, application/zip) done raw.
         """
-        if not self._upload_slot_free():
+        if not self._upload_slot_free(form):
             return
         name, ws_name = values["name"], values["workspace"]
         failure = translate(
@@ -952,7 +961,7 @@ class CoverageStoreTabMixin:
             self._refuse_existing_store(ws_name, name)
             return Path(values["zip"])
 
-        source = self._fetch(check, failure)
+        source = self._fetch(check, failure, form=form)
         if source is None:
             return
         endpoints = self.gs.rest_service.rest_endpoints

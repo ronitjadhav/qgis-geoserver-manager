@@ -2,6 +2,16 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** Most forms lost what was typed when GeoServer refused the save, or
+  when the connection was cut. Examples are a new datastore with its password,
+  a layer group and the server's settings. The form now opens again as it was
+  left, with the reason in it. Only a failed upload still reports in the
+  message bar.
+- **Fixed.** A layer or a raster published from QGIS while another upload runs
+  keeps its form, and says so there.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

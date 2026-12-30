@@ -874,6 +874,67 @@ class TestFormLifetime(unittest.TestCase):
         self.assertTrue(sip.isdeleted(dlg))
         self.assertEqual(parent.findChildren(ResourceFormDialog), [])
 
+    def test_a_refused_form_opens_again_as_it_was_left_and_is_freed_after(self):
+        """The real exec(), from a button's handler: a second one on a form
+        that is marked for deletion since the first."""
+        from unittest.mock import patch
+
+        from qgis.PyQt import sip
+        from qgis.PyQt.QtCore import QEventLoop, Qt, QTimer
+        from qgis.PyQt.QtTest import QTest
+        from qgis.PyQt.QtWidgets import QApplication, QDialogButtonBox, QMessageBox
+
+        dlg = ResourceFormDialog(
+            title="t",
+            fields=[{"key": "name", "label": "Name", "type": "text"}],
+            values={"name": "roads"},
+        )
+        save = dlg._button_box.button(QDialogButtonBox.StandardButton.Ok)
+        screen = dlg.screen().availableGeometry()
+        asked, shown, sent, places = [], [], [], []
+        loop = QEventLoop()
+
+        def user():  # at each showing of the form
+            shown.append((dlg.get_values()["name"], dlg._validation_label.isVisible()))
+            if sent:
+                places.append(dlg.frameGeometry())
+                QTest.keyClick(dlg, Qt.Key.Key_Escape)  # asks first: Cancel
+            else:  # wider, and at the lower edge of the screen
+                dlg.resize(500, dlg.height())
+                dlg.move(90, screen.bottom() - dlg.frameGeometry().height() + 1)
+                places.append(dlg.frameGeometry())
+            dlg.get_widget("name").setText(f"typed {len(shown)}")
+            save.click()
+
+        def submit(form, workspace):
+            QApplication.processEvents()  # what a wait for GeoServer does
+            sent.append((workspace, form.get_values()["name"]))
+            if len(sent) == 1:
+                form.refuse("no space left on the device. " * 9)
+                QTimer.singleShot(0, user)
+
+        def handler():
+            try:
+                QTimer.singleShot(0, user)
+                dlg.run(submit, "ne")
+            finally:
+                loop.quit()
+
+        stay = QMessageBox.StandardButton.Cancel
+        with patch.object(QMessageBox, "question", lambda *a: asked.append(a) or stay):
+            QTimer.singleShot(0, handler)
+            loop.exec()
+        self.assertEqual(shown, [("roads", False), ("typed 1", True)])
+        self.assertEqual(sent, [("ne", "typed 1"), ("ne", "typed 2")])
+        self.assertEqual(len(asked), 1)
+        # Where it was, taller for the reason, and still on the screen.
+        first, second = places
+        self.assertEqual((second.x(), second.width()), (90, first.width()))
+        self.assertGreater(second.height(), first.height())
+        self.assertTrue(screen.contains(second), second)
+        QApplication.processEvents()
+        self.assertTrue(sip.isdeleted(dlg))
+
 
 class TestImageField(unittest.TestCase):
     """The form dialog's 'image' type: a picture set later, never a value."""

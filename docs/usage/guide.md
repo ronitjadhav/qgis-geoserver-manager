@@ -39,15 +39,21 @@ Opening a form or a details view reads from the server first. If the server
 is slow to answer, a **Waiting for GeoServer** box appears, with **Cancel**.
 A server that went away never freezes QGIS. A save waits the same way. Its
 request is already sent, so after a **Cancel** the server can still apply
-it, and the tab reloads when GeoServer answers. Until then, the task list of
-QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit before the
-save ends.
+it. The form stays closed, and the tab reloads when GeoServer answers. Until
+then, the task list of QGIS shows **GeoServer Manager: saving…**, and QGIS
+does not quit before the save ends.
 
 A form refuses bad input before it closes, and keeps what you typed. Bad
 input is a name that is taken, a layer that is not on the server, or a zoom
 range that ends before it starts. In the picker of a list, Enter adds the name. Esc,
 **Cancel** and the close button of the window ask before they discard an
 edit.
+
+When GeoServer refuses the save, or the connection is cut, the form opens
+again. It holds what you typed, and says why in red. Correct the value and
+save again, or press **Cancel**. A file or a layer uploaded from QGIS is
+different: its form closes when the upload starts. If the upload fails, the
+message bar says why, and the form does not open again.
 
 Every delete asks first, and says what else goes with it. GeoServer deletes
 recursively: a workspace takes its stores, layers and styles with it.
@@ -668,10 +674,8 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   non-administrator**. An empty tab says that GeoServer lists nothing this
   account administers there. GeoServer refuses a change outside what the
   account administers (HTTP 403).
-- When GeoServer refuses a save after a form closed, the form opens again
-  with what you typed, and the message says why. A style document that is
-  not even well-formed, or a CQL filter GeoServer cannot read, is refused
-  before the form closes.
+- A style document that is not well-formed, or a CQL filter GeoServer cannot
+  read, is refused before anything is saved.
 - The interface follows the QGIS theme, dark themes included, and the
   language of QGIS: English, French or German.
   [Corrections and other languages are welcome](../development/translation.md).
