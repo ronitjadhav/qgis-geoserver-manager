@@ -1086,7 +1086,7 @@ class LayerTabMixin:
             try:
                 self._save_view(ws_name, store, after)
             except Exception as error:
-                if not saved:
+                if not saved or isinstance(error, PartlySaved):
                     raise
                 raise PartlySaved(
                     translate(
@@ -1171,7 +1171,7 @@ class LayerTabMixin:
             # says nothing about the SQL, and the save landed: keep it.
             status = getattr(getattr(error, "response", None), "status_code", None)
             if status != 500:
-                raise RuntimeError(
+                raise PartlySaved(
                     translate(
                         "LayerTabMixin",
                         "The SQL view was saved, but reading it back failed: {}",
@@ -1573,8 +1573,14 @@ class LayerTabMixin:
                 from geoservercloud.models.layer import Layer
 
                 default = f"{workspace_name}:{style_name}"
-                self._put_layer(
-                    workspace_name, Layer(layer_name, default_style_name=default)
+                self._partly_saved(
+                    lambda: self._put_layer(
+                        workspace_name, Layer(layer_name, default_style_name=default)
+                    ),
+                    translate(
+                        "LayerTabMixin",
+                        "Style '{}' uploaded, but not made the default style of '{}'",
+                    ).format(style_name, layer_name),
                 )
 
         self._wait_for_save(write)

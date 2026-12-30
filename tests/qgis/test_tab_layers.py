@@ -2960,10 +2960,26 @@ class TestSqlView(unittest.TestCase):
         # A proxy 502 or a dropped connection says nothing about the SQL.
         self.record([STORED, ConnectionError("Connection reset")])
         after = dict(SQL_VALUES, name="pts", srs="EPSG:4326", sql="SELECT 2")
-        with self.assertRaises(RuntimeError) as ctx:
+        with self.assertRaises(PartlySaved) as ctx:
             self.dlg._save_view("topp", "pg", after)
         self.assertIn("saved, but reading it back failed", str(ctx.exception))
         self.assertEqual([method for method, _, _ in self.sent], ["get", "put", "get"])
+
+    def test_a_saved_view_that_cannot_be_read_is_not_called_unsaved(self):
+        # "Layer saved, but not its SQL view: The SQL view was saved, but …"
+        def saved(*args):
+            raise PartlySaved("The SQL view was saved, but reading it back failed")
+
+        self.dlg._save_view = saved
+        self.dlg._raw_rest = lambda *args, **kwargs: None
+        self.dlg._check_layer_edit = lambda *args: None
+        before = dict(SQL_VALUES, name="pts", srs="EPSG:4326", title="Points")
+        after = dict(before, title="New", sql="SELECT 2")
+        with self.assertRaises(PartlySaved) as ctx:
+            self.dlg._save_layer(
+                ["pts", "topp", tab_layers.VECTOR, "pg"], before, after
+            )
+        self.assertTrue(str(ctx.exception).startswith("The SQL view was saved"))
 
     def test_an_edit_keeps_the_views_own_srid(self):
         # The data's CRS and the layer's declared SRS differ on purpose.

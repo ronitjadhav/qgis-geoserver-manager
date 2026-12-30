@@ -4193,6 +4193,11 @@ La page des paramètres s'ouvre ensuite. Saisissez-y l'URL, le nom d'utilisateur
         <translation>Style '{}' laissé tel quel.</translation>
     </message>
     <message>
+        <location filename="../../gui/tab_layers.py" line="1580" />
+        <source>Style '{}' uploaded, but not made the default style of '{}'</source>
+        <translation>Style '{}' téléversé, mais pas défini comme style par défaut de '{}'</translation>
+    </message>
+    <message>
         <location filename="../../gui/tab_layers.py" line="1522" />
         <source>'{}' styled from '{}'.</source>
         <translation>Style de '{}' repris de '{}'.</translation>

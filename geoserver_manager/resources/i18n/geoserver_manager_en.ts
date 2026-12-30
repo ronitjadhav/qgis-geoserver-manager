@@ -4187,6 +4187,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../gui/tab_layers.py" line="1580" />
+        <source>Style '{}' uploaded, but not made the default style of '{}'</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../gui/tab_layers.py" line="1522" />
         <source>'{}' styled from '{}'.</source>
         <translation type="unfinished" />

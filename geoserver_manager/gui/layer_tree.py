@@ -30,7 +30,7 @@ from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.icons import icon
 from geoserver_manager.toolbelt.log_handler import PlgLogger
 from geoserver_manager.toolbelt.qgis_export import geoserver_name
-from geoserver_manager.toolbelt.rest import Abandoned
+from geoserver_manager.toolbelt.rest import Abandoned, PartlySaved
 from geoserver_manager.toolbelt.sld import apply_sld_to_layer, layer_to_sld
 
 # Not a QObject, so self.tr() is not available; the context is this class.
@@ -533,6 +533,10 @@ class LayerTreeMenu:
                 )
             elif form is not None:  # nothing was sent: back to the form
                 form.refuse(failure_message)
+            return False, None
+        except PartlySaved as partly:
+            self._say(str(partly), Qgis.MessageLevel.Warning)
+            self.log(str(partly), log_level=Qgis.MessageLevel.Warning)
             return False, None
         except Exception as error:  # noqa: BLE001 (anything, reported as text)
             text = f"{failure_message}: {dlg._error_text(error)}"

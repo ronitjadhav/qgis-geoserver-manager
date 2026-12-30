@@ -683,6 +683,19 @@ class TestNamespaceAndOtherServices(unittest.TestCase):
         self.assertIn("could not be made the default", str(caught.exception))
         self.assertIn("service settings were not", str(caught.exception))
 
+    def test_a_save_that_changed_nothing_is_no_partial_one(self):
+        # A refused default counted as saved.
+        def refuse(*args, **kwargs):
+            raise RuntimeError("HTTP 403: forbidden")
+
+        self.dlg._set_default_workspace = refuse
+        self.dlg._apply_wms_settings = refuse
+        values = {"name": "ne", "isolated": False, "set_default": True, "uri": "u"}
+        with self.assertRaises(RuntimeError):
+            self.dlg._save_workspace_and_wms(
+                values, "ne", False, {}, "u", dict(values, set_default=False)
+            )
+
 
 class TestEditSendsOnlyWhatChanged(unittest.TestCase):
     """Measured on 2.28.5: a Save re-PUT every service

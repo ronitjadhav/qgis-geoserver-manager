@@ -838,8 +838,9 @@ class WorkspaceTabMixin:
                 "Reload.",
             )
         uri_saved = False
-        # Whether anything landed before the request that fails.
-        saved = values.get("set_default") or any(
+        # Whether anything landed before the request that fails. A warning means
+        # that the default did not.
+        saved = (values.get("set_default") and not warning) or any(
             values[key] != (before or {}).get(key) for key in ("name", "isolated")
         )
         try:

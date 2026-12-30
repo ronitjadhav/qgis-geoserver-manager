@@ -515,6 +515,24 @@ class TestPush(MenuCase):
         self.assertIn("boom", said)
         self.assertEqual(self.iface.bar.messages, [])
 
+    def test_an_uploaded_style_that_is_not_the_default_is_no_failed_upload(self):
+        # It read "Failed to upload the style", and a second Save would have
+        # asked to replace the style of the first one.
+        del self.dlg._push_qgis_style  # the dialog's own, from here on
+
+        def refuse(*args):
+            raise RuntimeError("HTTP 403: Access denied")
+
+        self.dlg._resource_exists = lambda *args: False
+        self.dlg._create_style = lambda *args, **kwargs: None
+        self.dlg._put_layer = refuse
+        self.push()
+        self.assertEqual(FakeForm.opened[0].refused, [])
+        ((text, level),) = self.iface.bar.messages
+        self.assertIn("Style 'states' uploaded, but", text)
+        self.assertIn("HTTP 403: Access denied", text)
+        self.assertEqual(level, Qgis.MessageLevel.Warning)
+
     def test_a_cancelled_upload_says_the_style_may_still_change(self):
         # A Cancel on the save's waiting box once said nothing.
         from geoserver_manager.toolbelt.rest import Abandoned
