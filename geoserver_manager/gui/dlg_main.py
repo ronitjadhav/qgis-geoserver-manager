@@ -89,8 +89,9 @@ _WAIT_BEFORE_BOX = 0.3
 
 # The GeoServer series the plugin is tested with; another one gets a warning.
 _TESTED_SERIES = ((2, 28), (3, 0))
-# The jar every GeoServer Cloud service is built on, then Cloud's own version.
-_CLOUD_JAR = "gs-cloud-base-spring-boot-"
+# GeoServer Cloud's own jars, all with its version. Not one of them by name:
+# 3.0.3 renamed the one this looked for.
+_CLOUD_JAR = re.compile(r"gs-cloud-[a-z-]+-(\d.*)")
 # The lists a layer or layer group PUT replaces whole (_replaced_lists).
 _REPLACED_LISTS = ("authorityURLs", "identifiers")
 # GeoServer's 500 for a style naming a function it lacks.
@@ -712,14 +713,15 @@ class GeoServerMainDialog(
                 gs.rest_service.rest_client,
                 "get",
                 f"{gs.rest_service.rest_endpoints.base_url}/about/manifest.json",
-                params={"manifest": f"{_CLOUD_JAR}.*"},
+                params={"manifest": "gs-cloud-.*"},
             ).json()
         except Exception:  # best effort, as the version itself
             return ""
         for resource in unwrap(payload, "about", "resource"):
             name = str(resource.get("@name", "")) if isinstance(resource, dict) else ""
-            if name.startswith(_CLOUD_JAR):
-                return name[len(_CLOUD_JAR) :]
+            jar = _CLOUD_JAR.fullmatch(name)
+            if jar:
+                return jar.group(1)
         return ""
 
     @staticmethod

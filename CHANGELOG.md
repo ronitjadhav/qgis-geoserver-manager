@@ -128,6 +128,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** After the network dropped, a Refresh could take up to two minutes
   to fill the list, because it waited for lost requests. It no longer waits
   for them when nothing came back for 10 seconds.
+- **Fixed.** GeoServer Cloud 3.0.3 is recognised. The plugin took it for a
+  GeoServer, so what it does differently for Cloud was missing.
 
 ## 1.1.0 - 2026-12-03
 

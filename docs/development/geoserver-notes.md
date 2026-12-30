@@ -546,6 +546,9 @@ carries a `TODO(#1)` comment at the call site.
   Cloud 2.28.6's own compose files ship RabbitMQ 4, on which its services
   cannot declare their event queues: they never learn a catalog change.
   RabbitMQ 3.13 works, and the live run uses it for 2.x.
+  The plugin tells Cloud from GeoServer by Cloud's own jars in the manifest,
+  `gs-cloud-<part>-<version>`. It asks for all of them, because 3.0.3 renamed the
+  one it asked for before.
 - **Non-administrator accounts** (measured on 2.28.5 with restricted accounts). REST
   lists and GETs only what the account administers. A resource it cannot see is a
   404 ("No such workspace"), not a 403. `workspaces/default.json` is a 404 when the
