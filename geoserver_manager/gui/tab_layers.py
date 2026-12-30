@@ -1733,6 +1733,12 @@ class LayerTabMixin:
             cached = self._gwc_layer_detail(qualified_name)
             formats = [str(name) for name in as_list(cached.get("mimeFormats"))]
             grids = [grid["gridSetName"] for grid in as_list(cached.get("gridSubsets"))]
+            own = crs.authid() if crs and not crs.isGeographic() else None
+            if own in grids and not self._gridset_fits(own, crs):
+                self.log(
+                    f"The axes of gridset {own} are in the wrong order: add it anew"
+                )
+                own = None
         except Exception as error:  # a non-administrator may not read it
             self.log(f"Could not read the tile cache of {qualified_name}: {error}")
             return _TILES
@@ -1750,7 +1756,6 @@ class LayerTabMixin:
             return next(names, wanted[-1])
 
         image, gridset = _TILES
-        own = crs.authid() if crs and not crs.isGeographic() else None
         return best(images, image), best(grids, own, gridset)
 
     def _draws_in(self, crs, workspace, extent):

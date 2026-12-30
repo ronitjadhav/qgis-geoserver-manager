@@ -733,7 +733,10 @@ carries a `TODO(#1)` comment at the call site.
   **It stores `metersPerUnit` 1.0 when it is missing**, also for a
   geographic CRS. The WMTS scale of level 0 was then 781 instead of 86
   million. The built-in EPSG:4326 has 111319.49079327358, which is also
-  QGIS's factor for degrees. **A DELETE of a gridset a layer uses answers
+  QGIS's factor for degrees. **It stores `yCoordinateFirst` false when it is
+  missing.** The WMTS capabilities then give each corner with the east first.
+  QGIS reads it in the order of the CRS, so with the north first (EPSG:3035,
+  EPSG:31467) the map stayed empty. **A DELETE of a gridset a layer uses answers
   200.** The layer keeps naming it, and the WMTS capabilities of the whole
   server are a 400 until the layer is fixed. Issue #6 had recorded a 500. A
   tile outside a gridset's extent is a 400 `TileOutOfRange`.

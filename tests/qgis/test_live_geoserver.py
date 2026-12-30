@@ -987,11 +987,16 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertIn(LAYER, self.dlg._gwc_layer_names())
 
     def test_54_add_a_gridset(self):
-        with answering(
-            {"name": GRIDSET, "epsg": "26713", "levels": 10, "tile_size": 256}
-        ):
-            self.dlg._add_gridset()
-        self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' created."])
+        for epsg in ("3035", "26713"):  # the north first, the east first
+            self.drop_gridset()
+            with answering(
+                {"name": GRIDSET, "epsg": epsg, "levels": 10, "tile_size": 256}
+            ):
+                self.dlg._add_gridset()
+            self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' created."])
+            self.banners.clear()
+            crs = QgsCoordinateReferenceSystem(f"EPSG:{epsg}")
+            self.assertTrue(self.dlg._gridset_fits(GRIDSET, crs), epsg)
         xml = self.dlg._raw_rest("get", self.dlg._gridset_path(GRIDSET)).text
         self.assertIn("<number>26713</number>", xml)
         resolutions = xml[xml.index("<resolutions>") : xml.index("</resolutions>")]

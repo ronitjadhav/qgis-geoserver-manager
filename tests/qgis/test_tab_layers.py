@@ -3558,6 +3558,7 @@ class TestTilesOffered(unittest.TestCase):
             "mimeFormats": formats,
             "gridSubsets": [{"gridSetName": grid} for grid in grids],
         }
+        dlg._gridset_fits = lambda name, crs: name != "EPSG:3035"
         crs = QgsCoordinateReferenceSystem(project)
         with patch.object(tab_layers, "QgsRasterLayer") as layer:
             dlg._server_layer("WMTS", "topp:states", "states", crs)
@@ -3578,6 +3579,8 @@ class TestTilesOffered(unittest.TestCase):
             # The project's own grid is drawn as it is, any other one warped.
             ([png], [wgs, web, swiss], swiss, (png, swiss)),
             ([png], [wgs, web], swiss, (png, web)),
+            # Its axes are in the wrong order: QGIS would draw nothing.
+            ([jpeg], [web, "EPSG:3035"], "EPSG:3035", (jpeg, web)),
             ([], [], wgs, (png, web)),
         ):
             with self.subTest(formats=formats, grids=grids, project=project):

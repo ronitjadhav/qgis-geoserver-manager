@@ -21,6 +21,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** A layer added as WMTS takes an image format and a gridset that its
   tile cache has. It always asked for PNG in EPSG:900913. So a layer cached
   only as JPEG, or only in a national grid, was added and stayed empty.
+- **Fixed.** A gridset that **Add a Gridset** made for a CRS with the north
+  first, such as EPSG:3035 or EPSG:31467, stayed empty in QGIS. Delete such a
+  gridset and add it again. Until then, **Add to QGIS** takes another one.
 - **Fixed.** **Publish a Layer** kept the name of the first project layer when
   you picked another one. With **Replace**, the picked layer then overwrote
   the first one. The name now follows the picked layer, until you type your

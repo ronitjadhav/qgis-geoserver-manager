@@ -11,6 +11,7 @@ Usage from the repo root folder:
 import xml.etree.ElementTree as ElementTree
 from unittest.mock import patch
 
+from qgis.core import QgsCoordinateReferenceSystem
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
 from qgis.testing import start_app, unittest
 
@@ -971,7 +972,8 @@ GRIDSET_FORM = {
 
 class TestGridsets(unittest.TestCase):
     def test_level_0_holds_the_extent_and_each_level_halves(self):
-        xml = SyncDialog()._gridset_xml(GRIDSET_FORM, [0, 0, 512000, 256000], 1.0)
+        box = [0, 0, 512000, 256000]
+        xml = SyncDialog()._gridset_xml(GRIDSET_FORM, box, 1.0, False)
         root = ElementTree.fromstring(xml)
         self.assertEqual(root.findtext("name"), "swiss<&>")  # escaped, parsed back
         self.assertEqual(root.findtext("srs/number"), "2056")
@@ -984,16 +986,49 @@ class TestGridsets(unittest.TestCase):
     def test_a_geographic_crs_gets_its_metres_per_degree(self):
         """Without it GeoWebCache stores 1.0, and a level 0 scale of 781
         instead of 86 million (measured on 2.28.5)."""
-        _extent, unit = SyncDialog()._gridset_frame(dict(GRIDSET_FORM, epsg="4258"))
+        _extent, unit, first = SyncDialog()._gridset_frame(
+            dict(GRIDSET_FORM, epsg="4258")
+        )
         self.assertAlmostEqual(unit, 111319.49079327358)
-        xml = SyncDialog()._gridset_xml(GRIDSET_FORM, [-16, 32, 40, 84], unit)
+        xml = SyncDialog()._gridset_xml(GRIDSET_FORM, [-16, 32, 40, 84], unit, first)
         self.assertIn("<metersPerUnit>111319.49079327358</metersPerUnit>", xml)
 
     def test_an_empty_extent_is_the_area_of_use_of_the_crs(self):
-        extent, unit = SyncDialog()._gridset_frame(GRIDSET_FORM)
+        extent, unit, _first = SyncDialog()._gridset_frame(GRIDSET_FORM)
         self.assertEqual(unit, 1.0)
         self.assertTrue(2400000 < extent[0] < extent[2] < 2900000, extent)
         self.assertTrue(1000000 < extent[1] < extent[3] < 1350000, extent)
+
+    def test_a_gridset_has_the_axes_in_the_order_of_its_crs(self):
+        """QGIS drew nothing of one for a CRS with the north first: GeoWebCache
+        wrote its corner east first (measured on 2.28.5 and 3.0.2)."""
+        dlg = SyncDialog()
+        for epsg, first in (("2056", "false"), ("3035", "true"), ("4258", "true")):
+            with self.subTest(epsg=epsg):
+                form = dict(GRIDSET_FORM, epsg=epsg)
+                xml = dlg._gridset_xml(form, *dlg._gridset_frame(form))
+                root = ElementTree.fromstring(xml)
+                self.assertEqual(root.findtext("yCoordinateFirst"), first)
+
+    def test_a_gridset_that_qgis_cannot_place_is_known(self):
+        asked, dlg = [], SyncDialog()
+        dlg._gwc_base = lambda: "/gwc/rest"
+        for epsg, flag, fits in (
+            ("EPSG:3035", "<yCoordinateFirst>true</yCoordinateFirst>", True),
+            ("EPSG:3035", "<yCoordinateFirst>false</yCoordinateFirst>", False),
+            ("EPSG:3035", "", False),
+            ("EPSG:2056", "", True),
+            ("EPSG:2056", "<yCoordinateFirst>true</yCoordinateFirst>", False),
+        ):
+            with self.subTest(epsg=epsg, flag=flag):
+                text = f"<gridSet><name>{epsg}</name>{flag}</gridSet>"
+                dlg._raw_rest = lambda method, path, text=text: (
+                    asked.append(path),
+                    Response(text, 200, text=text),
+                )[1]
+                crs = QgsCoordinateReferenceSystem(epsg)
+                self.assertEqual(dlg._gridset_fits(epsg, crs), fits)
+        self.assertEqual(asked[0], "/gwc/rest/gridsets/EPSG:3035.xml")
 
     def test_a_crs_qgis_does_not_know_is_refused(self):
         for epsg in ("999999", "abc"):
@@ -1008,7 +1043,7 @@ class TestGridsets(unittest.TestCase):
             raise AssertionError("project read in a worker")
 
         with patch.object(QgsProject, "instance", not_here):
-            extent, _unit = SyncDialog()._gridset_frame(GRIDSET_FORM)
+            extent, _unit, _first = SyncDialog()._gridset_frame(GRIDSET_FORM)
         self.assertTrue(extent[0] < extent[2])
 
     def test_a_gridset_of_ones_own_is_in_the_file_and_in_the_list(self):
@@ -1083,7 +1118,7 @@ class TestGridsets(unittest.TestCase):
     def test_a_typed_extent_follows_a_finished_code_only(self):
         from unittest.mock import patch
 
-        from qgis.core import QgsCoordinateReferenceSystem, QgsRectangle
+        from qgis.core import QgsRectangle
 
         opened = []
 
