@@ -2669,6 +2669,8 @@ class GeoServerMainDialog(
         its name before the save, where that can change.
         """
         server, item = self.gs_connection and self.gs_connection[0], None
+        if was and was != name:
+            self._problem(("store", server, was))  # it names a store that is gone
         try:
             self._wait_for(read)
         except Abandoned:
@@ -2681,8 +2683,6 @@ class GeoServerMainDialog(
                     "why: Server tab, Logging, Show the log."
                 ).format(name, self._error_text(error))
             )
-        if was and was != name:
-            self._problem(("store", server, was))
         self._problem(("store", server, name), item)
 
     def _report_partial_failures(self, failures):

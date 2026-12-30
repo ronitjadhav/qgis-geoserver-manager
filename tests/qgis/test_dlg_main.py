@@ -1542,6 +1542,10 @@ class TestTheMessageBar(unittest.TestCase):
         self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
         self.dlg._warn_if_store_unreachable("topp:pg", cancelled)
         self.assertEqual(len(self.bar.items()), 1)
+        # Renamed, and the check cancelled: it named a store that is gone.
+        self.dlg._warn_if_store_unreachable("sf:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("sf:new", cancelled, was="sf:pg")
+        self.assertEqual(len(self.bar.items()), 1)
         # The same name on another server is another store.
         self.dlg.gs_connection = ("https://b.example.org/geoserver",)
         self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
