@@ -3526,10 +3526,17 @@ class TestFreshCapabilities(unittest.TestCase):
                         dlg._server_layer(protocol, name, name)
                         self.assertEqual(len(asked), 1, asked)
                         self.assertEqual(settings.value(key), kept)
+        with tab_layers._fresh_capabilities("http://gs", "WMS"):
+            self.assertEqual(settings.value(key), 30)  # it is for WFS only
+        # Left there when QGIS quit while a layer was built.
+        settings.setValue(key, -1)
+        with tab_layers._fresh_capabilities("http://gs", "WFS"):
+            pass
+        self.assertIsNone(settings.value(key))
 
     def test_a_cancelled_add_that_still_runs_leaves_the_setting_to_the_next(self):
         """The first to end put QGIS's setting back under the other one, and
-        an unlucky order left it at 0 for good."""
+        an unlucky order left it changed for good."""
         settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
         self.addCleanup(settings.remove, key)
         for kept in (None, 30):
@@ -3537,12 +3544,12 @@ class TestFreshCapabilities(unittest.TestCase):
                 if kept is not None:
                     settings.setValue(key, kept)
                 cancelled, again = (
-                    tab_layers._fresh_capabilities("http://gs") for _ in range(2)
+                    tab_layers._fresh_capabilities("http://gs", "WFS") for _ in range(2)
                 )
                 cancelled.__enter__()
                 again.__enter__()
                 cancelled.__exit__(None, None, None)
-                self.assertEqual(settings.value(key), 0)
+                self.assertEqual(settings.value(key), -1)
                 again.__exit__(None, None, None)
                 self.assertEqual(settings.value(key), kept)
 

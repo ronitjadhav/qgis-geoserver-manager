@@ -88,7 +88,7 @@ _fresh = {"builds": 0, "stored": None}
 
 
 @contextmanager
-def _fresh_capabilities(base):
+def _fresh_capabilities(base, protocol):
     """Make QGIS read a service's capabilities again for the layers built here.
 
     QGIS keeps those of WMS and WMTS on disk for a day, those of WFS in memory
@@ -101,11 +101,16 @@ def _fresh_capabilities(base):
         "gwc/service/wmts?REQUEST=GetCapabilities&SERVICE=WMS&REQUEST=GetCapabilities",
     ):
         cache.remove(QUrl(f"{base}/{request}"))
+    if protocol != "WFS":
+        yield
+        return
     settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
     with _FRESH_LOCK:
         if not _fresh["builds"]:
-            _fresh["stored"] = settings.value(key)
-            settings.setValue(key, 0)
+            stored = settings.value(key)
+            # -1 is ours: QGIS quit during a build, and it stayed.
+            _fresh["stored"] = None if str(stored) == "-1" else stored
+            settings.setValue(key, -1)
         _fresh["builds"] += 1
     try:
         yield
@@ -1701,7 +1706,8 @@ class LayerTabMixin:
             layer_class = QgsVectorLayer if provider == "WFS" else QgsRasterLayer
             return layer_class(uri, title, provider)
 
-        with _fresh_capabilities(self._service_base(settings.geoserver_url, workspace)):
+        base = self._service_base(settings.geoserver_url, workspace)
+        with _fresh_capabilities(base, protocol):
             layer = build()
             if (
                 protocol == "WMS"

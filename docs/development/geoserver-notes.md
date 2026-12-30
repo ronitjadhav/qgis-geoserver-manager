@@ -277,8 +277,8 @@ carries a `TODO(#1)` comment at the call site.
 - **QGIS keeps a service's capabilities.** WMS and WMTS ones stay on disk for a day.
   WFS ones stay in memory for a minute. 3.40, 3.44, 4.0 and 4.2 all do this. A layer
   published after the first *Add to QGIS* of its workspace was then "not found".
-  `_fresh_capabilities()` drops the three documents of the service. It also turns off
-  the WFS memory while a layer is built.
+  `_fresh_capabilities()` drops the three documents of the service. For a WFS layer, it
+  also turns off that memory while the layer is built (`qgis/wfsMemoryCacheDelay` -1).
 - **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913` first) and *no*
   `crs=`. With `crs=EPSG:4326` beside it, QGIS accepted the layer, reported it as 4326
   and reprojected every tile on the fly (measured against the sandbox). Without it,
