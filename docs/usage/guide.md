@@ -128,7 +128,8 @@ parameters and their values, exactly as GeoServer stores them.
   removed row removes the parameter.
 - After a save or a **Reset**, the plugin asks GeoServer to open the store. If
   GeoServer cannot (a wrong host, password or path), a warning says so at
-  once, with the reason GeoServer gives.
+  once, with the reason GeoServer gives. A GeoPackage that is not there gives
+  no warning: GeoServer makes an empty file, unless the store is read-only.
 
 Row action: **Reset** makes GeoServer read the store again, after its tables
 or files changed outside GeoServer.

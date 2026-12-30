@@ -1276,12 +1276,17 @@ class DatastoreTabMixin:
         """Listing the store's unpublished tables makes GeoServer connect: a
         wrong host, password or path shows now, not at the first layer."""
         ws, name = values["workspace"], values["name"]
-        # GeoServer names a shapefile's table from its path, without opening it.
-        shapefile = values.get("type") == "Shapefile"
-        listing = "available_with_geom" if shapefile else "available"
-        self._warn_if_store_unreachable(
-            f"{ws}:{name}", lambda: self._available_tables(ws, name, listing)
-        )
+
+        def read():
+            # GeoServer names a shapefile's table from its path. It opens the
+            # file for the geometry, and once published for the layer only.
+            if values.get("type") != _SHAPEFILE:
+                self._available_tables(ws, name, "available")
+            elif not self._available_tables(ws, name, "available_with_geom"):
+                for layer in self._fetch_list(self.gs.get_feature_types, ws, name):
+                    self._check(self.gs.get_feature_type(ws, name, layer["name"]))
+
+        self._warn_if_store_unreachable(f"{ws}:{name}", read)
 
     def _reset_datastore(self, row_data):
         """Make GeoServer re-read the store: a changed schema, new tables, a

@@ -950,12 +950,33 @@ class TestStoreReachAndReset(unittest.TestCase):
         path, `list=available` answers 200 (measured on 2.28.5 and 3.0.2)."""
         dlg = SyncDialog()
         asked = []
-        dlg._available_tables = lambda ws, name, listing: asked.append(listing) or []
+        dlg._available_tables = lambda ws, name, listing: (
+            asked.append(listing) or ["roads"]
+        )
         for store_type in ("Shapefile", "PostGIS"):
             dlg._warn_if_reaches_nothing(
                 {"workspace": "topp", "name": "s", "type": store_type}
             )
         self.assertEqual(asked, ["available_with_geom", "available"])
+
+    def test_a_shapefile_that_is_gone_after_its_publish_says_so(self):
+        """A published table is in no list, so an empty list was no error. Only
+        its layer opens the file (measured on 2.28.5 and 3.0.2)."""
+        dlg = SyncDialog()
+        warnings = []
+        dlg.show_warning_message = warnings.append
+        dlg._available_tables = lambda ws, name, listing: []
+        dlg.gs = mock.Mock()
+        dlg.gs.get_feature_types.return_value = ([{"name": "roads"}], 200)
+        store = {"workspace": "topp", "name": "s", "type": "Shapefile"}
+        dlg.gs.get_feature_type.return_value = ({"name": "roads"}, 200)
+        dlg._warn_if_reaches_nothing(store)
+        self.assertEqual(warnings, [])
+        dlg.gs.get_feature_type.side_effect = RuntimeError("Index 0 out of bounds")
+        dlg._warn_if_reaches_nothing(store)
+        dlg.gs.get_feature_type.assert_called_with("topp", "s", "roads")
+        self.assertIn("GeoServer cannot read 'topp:s'", warnings[0])
+        self.assertIn("Index 0 out of bounds", warnings[0])
 
     def reset(self, answer):
         """Reset the shapefile store 'roads'; `answer` is what listing it does."""

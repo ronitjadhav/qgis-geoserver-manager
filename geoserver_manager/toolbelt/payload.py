@@ -248,7 +248,7 @@ _ELEVATION_BINDINGS = ("Short", "Integer", "Long", "Float", "Double", "BigDecima
 _NEAREST_TIME = re.compile(
     r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?|(?i:current)"
 )
-_DATE, _PERIOD = r"(\d{4}(-\d\d){0,2}|\d{4}-\d\d-\d\dT[\d:.]+Z)", r"P[\dT]\w*"
+_DATE, _PERIOD = r"(\d{4}(-\d\d){0,2}|\d{4}-\d\d-\d\dT[\d:.]+Z)", r"P[\dT][\w.]*"
 _FIXED_TIME = re.compile(
     rf"{_DATE}(/({_DATE}|{_PERIOD}|(?i:current|now)))?"
     rf"|{_PERIOD}/({_DATE}|(?i:present))|(?i:current|now|present)"

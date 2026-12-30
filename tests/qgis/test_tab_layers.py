@@ -3152,6 +3152,39 @@ class TestDimensions(unittest.TestCase):
         self.assertFalse(seen[1][0])
         self.assertIn("'2026-01-06'", seen[1][1])
 
+    def test_a_dimension_that_did_not_change_is_not_checked(self):
+        # A time that another client stored blocked the elevation.
+        stored = dimensioned({"strategy": "FIXED", "referenceValue": "2026-1-5"})
+        said, saved = [], []
+
+        class Saving(ResourceFormDialog):
+            def exec(inner):
+                if said:  # opened again
+                    return QDialog.DialogCode.Rejected
+                inner.get_widget("elevation_enabled").setChecked(True)
+                inner.set_values({"elevation_default": "FIXED"})
+                for reference in ("10 m", "10"):
+                    inner.set_values({"elevation_reference": reference})
+                    inner._on_accept()
+                    said.append(inner._validation_label.text())
+                return inner.result()
+
+        answer = Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
+        self.dlg._raw_rest = lambda method, path, **kwargs: answer
+        self.dlg._save_dimensions = lambda ws, store, values: saved.append(values)
+        self.dlg._load_layers = lambda: None
+        with patch.object(tab_layers, "ResourceFormDialog", Saving):
+            self.dlg._show_layer_info(list(ROW))
+        self.assertIn("'10 m'", said[0])
+        self.assertEqual([values["elevation_reference"] for values in saved], ["10"])
+
+        both = dict(self.values, elevation_enabled=True, time_reference="now")
+        self.assertEqual(
+            self.dlg._dimensions_changed(self.values, both), ["time", "elevation"]
+        )
+        with self.assertRaisesRegex(ValueError, "elevation dimension needs"):
+            self.dlg._save_layer(list(ROW), self.values, both)
+
     def test_geoservers_own_default_is_offered_and_shown_when_none_is_stored(self):
         """The form showed the smallest value, and the next Save of the tab
         stored it: the map went from the newest day to the oldest."""

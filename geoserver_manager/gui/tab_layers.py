@@ -689,11 +689,12 @@ class LayerTabMixin:
 
     @staticmethod
     def _dimensions_changed(before, after):
-        """Whether the form changed a dimension. Pure.
+        """The dimensions the form changed. Pure.
 
         A dimension off before and after is unchanged: its fields are not
         saved, and an empty attribute reads back as the combo's first one.
         """
+        changed = []
         for dimension in DIMENSIONS:
             on = f"{dimension}_enabled"
             if on not in before or not (before[on] or after.get(on)):
@@ -703,13 +704,13 @@ class LayerTabMixin:
                 for key in before
                 if key.startswith(f"{dimension}_") and not key.endswith("_choices")
             ):
-                return True
-        return False
+                changed.append(dimension)
+        return changed
 
     @staticmethod
-    def _check_dimensions(values):
+    def _check_dimensions(values, dimensions=DIMENSIONS):
         """Refuse a dimension GeoServer would store and then break on. Pure."""
-        for dimension in DIMENSIONS:
+        for dimension in dimensions:
             if not values.get(f"{dimension}_enabled"):
                 continue
             name = (
@@ -916,8 +917,7 @@ class LayerTabMixin:
             values = dict(values, **typed)
 
         def check(after):
-            if self._dimensions_changed(before, after):
-                self._check_dimensions(after)
+            self._check_dimensions(after, self._dimensions_changed(before, after))
             self._check_layer_edit(
                 ws_name, name, self._layer_changes(before, after, kind)[0] or {}
             )
@@ -1105,9 +1105,10 @@ class LayerTabMixin:
                     ).format(after["name"], self._error_text(error))
                 ) from error
             saved = True
-        if self._dimensions_changed(before, after):
+        changed = self._dimensions_changed(before, after)
+        if changed:
             try:
-                self._check_dimensions(after)
+                self._check_dimensions(after, changed)
                 self._save_dimensions(ws_name, store, after)
             except Exception as error:
                 if not saved:

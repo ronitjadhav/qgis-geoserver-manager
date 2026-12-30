@@ -113,9 +113,11 @@ carries a `TODO(#1)` comment at the call site.
   the path**, without opening the file (measured on 2.28.5 and 3.0.2). With a wrong
   path, `list=available` is a 200 with that name. `list=available_with_geom` reads the
   geometry, and is then a 500 "Index 0 out of bounds for length 0". So the check after
-  a save asks a shapefile store for that list. A published layer is in neither list. So
-  a store whose published file is gone answers 200, and only a GET of its feature type
-  is a 500.
+  a save asks a shapefile store for that list. A published table is in neither list.
+  When its file is gone, both lists are an empty 200, and only a GET of its feature
+  type is a 500. So with an empty list the check reads that one. **A GeoPackage that is
+  not there is no error**: GeoServer makes an empty file. With `read_only`, or in a
+  folder that does not exist, the list is a 404 "Could not load datastore".
 - **Editing a store is one partial PUT too** (rows 54 and 55 of #1). Measured on
   2.28.5: a `PUT …/coveragestores/{cs}.json`, `…/wmsstores/{s}.json` or
   `…/wmtsstores/{s}.json` with only the changed fields merges. A coverage store rename
