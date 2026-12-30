@@ -2,6 +2,11 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** GeoServer Cloud 3.0.3 is recognised. The plugin took it for a
+  GeoServer, so what it does differently for Cloud was missing.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer

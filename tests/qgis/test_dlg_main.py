@@ -13,6 +13,7 @@ Usage from the repo root folder:
 
 # standard library
 import json
+import re
 import threading
 import time
 from concurrent.futures import CancelledError
@@ -1509,7 +1510,7 @@ class TestNamesHoldingTagsStayPlain(unittest.TestCase):
 # ################################
 
 
-def fake_server(version="2.28.5", manifest="", acl_status=200, seen=None):
+def fake_server(version="2.28.5", manifest=(), acl_status=200, seen=None):
     """A client for the connection's reads: the version, the manifest, the ACL.
 
     Its rest_client behaves as the library's: a GET raises for any error but
@@ -1523,7 +1524,13 @@ def fake_server(version="2.28.5", manifest="", acl_status=200, seen=None):
             response = requests.Response()
             response.status_code = 200
             if path.endswith("/about/manifest.json"):
-                about = {"resource": {"@name": manifest}} if manifest else ""
+                jars = [
+                    {"@name": name}
+                    for name in manifest
+                    if re.fullmatch(params["manifest"], name)
+                ]
+                # GeoServer drops the list around a single jar.
+                about = {"resource": jars if jars[1:] else jars[0]} if jars else ""
                 response._content = json.dumps({"about": about}).encode()
             elif path.endswith("/security/acl/catalog.json"):
                 response.status_code = acl_status
@@ -1615,20 +1622,20 @@ class TestWhatTheServerRuns(unittest.TestCase):
     """The version was once shown, never checked, and Cloud unnamed."""
 
     def test_geoserver_cloud_is_named_from_its_manifest(self):
-        seen = []
-        gs = fake_server(
-            version="2.28.5-SNAPSHOT",
-            manifest="gs-cloud-base-spring-boot-2.28.5.1",
-            seen=seen,
-        )
-        self.assertEqual(
-            SyncDialog()._fetch_version_label(gs), "GeoServer Cloud 2.28.5.1"
-        )
-        # Only the jar it looks for, not the whole 190 KB manifest.
-        self.assertIn(
-            ("/rest/about/manifest.json", {"manifest": "gs-cloud-base-spring-boot-.*"}),
-            seen,
-        )
+        for version, *jars in (
+            ("2.28.5.1", "gs-cloud-base-spring-boot-2.28.5.1"),
+            # 3.0.3 has no jar of that name.
+            ("3.0.3", "gs-cloud-catalog-plugin-3.0.3", "gs-cloud-main-3.0.3"),
+        ):
+            with self.subTest(version):
+                seen = []
+                gs = fake_server(manifest=["gs-main-2.28.5", *jars], seen=seen)
+                self.assertEqual(
+                    SyncDialog()._fetch_version_label(gs), f"GeoServer Cloud {version}"
+                )
+                # Only Cloud's own jars, not the whole 190 KB manifest.
+                asked = ("/rest/about/manifest.json", {"manifest": "gs-cloud-.*"})
+                self.assertIn(asked, seen)
 
     def test_a_plain_geoserver_keeps_its_label(self):
         label = SyncDialog()._fetch_version_label(fake_server(version="2.28.5"))
@@ -1659,7 +1666,7 @@ class TestWhatTheServerRuns(unittest.TestCase):
             fake_server(version="3.0.1"),
             fake_server(
                 version="2.28.5-SNAPSHOT",
-                manifest="gs-cloud-base-spring-boot-2.28.5.1",
+                manifest=["gs-cloud-base-spring-boot-2.28.5.1"],
             ),
         ):
             dlg = ConnectingDialog(gs)
