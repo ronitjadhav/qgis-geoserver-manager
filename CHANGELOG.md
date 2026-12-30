@@ -125,6 +125,9 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** Every save of a SQL view's layer wrote its query again when the
   query had Windows line ends, as GeoServer's web interface stores it. That
   removed a change that someone else made to the query in between.
+- **Fixed.** After the network dropped, a Refresh could take up to two minutes
+  to fill the list, because it waited for lost requests. It no longer waits
+  for them when nothing came back for 10 seconds.
 
 ## 1.1.0 - 2026-12-03
 
