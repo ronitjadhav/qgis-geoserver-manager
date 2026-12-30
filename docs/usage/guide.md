@@ -629,6 +629,8 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   all services reach, such as PostGIS, instead.
 - An error answer carries no reason: a refused style says HTTP 400, without
   the line and column GeoServer found wrong.
+- A resource with a plus sign or an accent in its name does not open: the
+  server refuses such an address. Rename it on the web interface.
 - After you change a workspace's namespace URI, the WFS service no longer
   finds that workspace's layers. A new workspace also cannot take the old
   URI. A catalog reload repairs both: on the **Server** tab, open

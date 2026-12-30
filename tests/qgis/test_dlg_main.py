@@ -787,6 +787,8 @@ class TestBackgroundLoading(unittest.TestCase):
         self.dlg.refresh_ui()
         spin_until(lambda: self.dlg.gs is not None)
         self.assertTrue(self.dlg.gs_cloud)
+        # What quote_plus_signs() reads: it sends a space another way there.
+        self.assertTrue(self.dlg.gs.rest_service.rest_client.cloud)
         self.assertIn("GeoServer Cloud 3.0.2", self.dlg.lbl_status.text())
 
 

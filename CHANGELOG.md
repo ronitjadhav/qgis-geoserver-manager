@@ -2,6 +2,14 @@
 
 The format follows [Keep a Changelog](https://keepachangelog.com/), and the versions follow [Semantic Versioning](https://semver.org/).
 
+## Unreleased
+
+- **Fixed.** Deleting a layer or a coverage store called `a+b` deleted the one
+  called `a b`, when the workspace had both. The edits of a datastore with a
+  plus sign in its name were refused.
+- **Fixed.** On GeoServer Cloud, a layer, layer group, style or store with a
+  space in its name did not open. It could not be saved or deleted either.
+
 ## 1.1.0 - 2026-12-03
 
 - **Changed.** Every tab is now tested each week against the latest GeoServer
