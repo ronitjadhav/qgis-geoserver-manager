@@ -56,6 +56,7 @@ from geoserver_manager.toolbelt.qgis_export import (
 from geoserver_manager.toolbelt.rest import PartlySaved, ows_exception, summarise_body
 from geoserver_manager.toolbelt.sld import (
     layer_to_sld,
+    lost_in_sld,
     styleable_project_layers,
 )
 
@@ -1446,13 +1447,19 @@ class LayerTabMixin:
 
         Matched on the name, ignoring case and any "workspace:" prefix, because
         that is how a layer added by this plugin (or by QGIS's own browser)
-        comes into a project.
+        comes into a project. Then on the name Publish gives a layer, unless
+        it gives several that name: only the user knows which one it was.
         """
         wanted = layer_name.split(":")[-1].casefold()
         for layer in layers:
             if layer.name().split(":")[-1].casefold() == wanted:
                 return layer
-        return None
+        published = [
+            layer
+            for layer in layers
+            if geoserver_name(layer.name(), "").casefold() == wanted
+        ]
+        return published[0] if len(published) == 1 else None
 
     def _style_from_qgis(self, row_data):
         """Upload a QGIS layer's symbology as this layer's style.
@@ -1536,16 +1543,17 @@ class LayerTabMixin:
         # The export reads a live QGIS layer, so it happens here on the GUI
         # thread, before the upload (invariant 9).
         layer = values["qgis_layer"]
-        sld = self._fetch(
-            lambda: layer_to_sld(layer),
+        export = self._fetch(
+            lambda: (layer_to_sld(layer), lost_in_sld(layer)),
             translate("LayerTabMixin", "Could not export the symbology of '{}'").format(
                 layer.name()
             ),
             in_worker=False,
         )
-        if sld is None:
+        if export is None:
             return
 
+        sld, lost = export
         style_name = geoserver_name(values["style"])
         set_default = values.get("set_default", False)
         outcome = {}
@@ -1575,6 +1583,8 @@ class LayerTabMixin:
                     style_name, ws_name
                 )
             )
+            if lost:
+                self.show_warning_message(lost)
             self._reload_current_tab()
 
     def _push_qgis_style(

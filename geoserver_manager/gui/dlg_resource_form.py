@@ -43,7 +43,8 @@ Supported field types:
                      "columns", in order when "ordered" (a group's layers),
                      each name once when "unique" (gridsets, formats)
     - "layer"     -> QgsMapLayerComboBox: a layer of the QGIS project, the
-                     value being the layer itself. Vector and raster layers,
+                     value being the layer itself. Vector and raster layers
+                     but no image of a web service,
                      or "raster_files": rasters GDAL reads from a file;
                      "show_crs" adds each layer's CRS; "allow_empty" starts
                      with none picked when the value is None
@@ -550,6 +551,8 @@ class ResourceFormDialog(QDialog):
                         Qgis.LayerFilter.VectorLayer | Qgis.LayerFilter.RasterLayer
                     )
                 )
+                # Images of a web service: no data and no style in them.
+                w.setExcludedProviders(["wms", "arcgismapserver"])
             w.setShowCrs(field.get("show_crs", False))
             if field.get("allow_empty"):
                 w.setAllowEmptyLayer(True)

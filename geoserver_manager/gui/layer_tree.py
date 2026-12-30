@@ -31,7 +31,12 @@ from geoserver_manager.gui.icons import icon
 from geoserver_manager.toolbelt.log_handler import PlgLogger
 from geoserver_manager.toolbelt.qgis_export import geoserver_name
 from geoserver_manager.toolbelt.rest import Abandoned
-from geoserver_manager.toolbelt.sld import apply_sld_to_layer, layer_to_sld
+from geoserver_manager.toolbelt.sld import (
+    apply_sld_to_layer,
+    layer_to_sld,
+    lost_in_sld,
+    nothing_to_send,
+)
 
 # Not a QObject, so self.tr() is not available; the context is this class.
 translate = QCoreApplication.translate
@@ -92,7 +97,7 @@ class LayerTreeMenu:
         selected = [
             candidate
             for candidate in self._view.selectedLayers()
-            if candidate.type() in _STYLEABLE
+            if candidate.type() in _STYLEABLE and not nothing_to_send(candidate)
         ]
         targets = selected if len(selected) > 1 and layer in selected else [layer]
         publish = submenu.addAction(
@@ -126,6 +131,11 @@ class LayerTreeMenu:
                 connect.triggered.connect(lambda: self._open_dialog())
             return
         push.triggered.connect(lambda: self.push_style(layer))
+        reason = nothing_to_send(layer)
+        if reason:
+            for action in (push, publish):
+                action.setEnabled(False)
+                action.setToolTip(reason)
         # QGIS reads no SLD into a raster: "Layer type 1 not supported".
         if layer.type() == QgsMapLayer.LayerType.VectorLayer:
             pull.triggered.connect(lambda: self.apply_style(layer))
@@ -184,16 +194,20 @@ class LayerTreeMenu:
     def matching_server_layers(layer_name, server_layers):
         """The qualified server layers named like this project layer.
 
-        Case-insensitive, and a "workspace:" prefix on either side is ignored:
-        the same rule as LayerTabMixin._matching_project_layer, the other way
-        round. Pure.
+        Case-insensitive, and a "workspace:" prefix on either side is ignored.
+        With no such name, those named as Publish names the layer: the same
+        rule as LayerTabMixin._matching_project_layer, the other way round.
+        Pure.
         """
-        wanted = layer_name.split(":")[-1].casefold()
-        return [
-            name
-            for name in server_layers
-            if ":" in name and name.split(":")[-1].casefold() == wanted
-        ]
+
+        def named(wanted):
+            return [
+                name
+                for name in server_layers
+                if ":" in name and name.split(":")[-1].casefold() == wanted.casefold()
+            ]
+
+        return named(layer_name.split(":")[-1]) or named(geoserver_name(layer_name, ""))
 
     def _server_layers(self, dlg):
         """Every published layer's qualified name, in one GET.
@@ -328,15 +342,16 @@ class LayerTreeMenu:
         values = form.get_values()
 
         # The export reads a live QGIS layer: GUI thread, before any request.
-        ok, sld = self._run(
+        ok, export = self._run(
             dlg,
-            lambda: layer_to_sld(layer),
+            lambda: (layer_to_sld(layer), lost_in_sld(layer)),
             translate("LayerTreeMenu", "Could not export the symbology of '{}'").format(
                 layer.name()
             ),
         )
         if not ok:
             return None
+        sld, lost = export
         style_name = geoserver_name(values["style"])
         ok, pushed = self._run(
             dlg,
@@ -368,6 +383,8 @@ class LayerTreeMenu:
                 ),
                 Qgis.MessageLevel.Success,
             )
+            if lost:
+                self._say(lost, Qgis.MessageLevel.Warning)
         return None
 
     # -- Pull --------------------------------------------------------------------
