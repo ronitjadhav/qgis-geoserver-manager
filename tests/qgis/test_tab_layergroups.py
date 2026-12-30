@@ -396,6 +396,15 @@ class TestCreateLayerGroup(unittest.TestCase):
         checks = [c for c in self.dlg.gs.calls if "style" in c[0]]
         self.assertEqual(checks, [("get_styles", None)])
         self.assertEqual(len(self.posted()), 1)
+        self.dlg.gs.calls.clear()
+        self.dlg.gs.get_styles = lambda ws: (
+            self.dlg.gs.calls.append(ws),
+            ([{"name": "line"}], 200),
+        )[1]
+        self.dlg._check_styles_exist(["line", "topp:line", "", "line"])
+        self.assertCountEqual(self.dlg.gs.calls, [None, "topp"])
+        with self.assertRaisesRegex(ValueError, "No style 'topp:other'"):
+            self.dlg._check_styles_exist(["line", "topp:other"])
 
     def test_the_create_form_lists_the_workspaces_once(self):
         asked = []
@@ -446,6 +455,34 @@ class TestCreateLayerGroup(unittest.TestCase):
         form.set_values({"workspace": GLOBAL})
         self.assertEqual(offered(), everything)
         self.assertTrue(form._validation_label.isHidden())
+
+    def test_another_workspace_keeps_what_the_form_holds(self):
+        """A layer picked but not added yet was dropped: the group was then
+        created without it, and nothing was said."""
+        self.dlg.gs.get_styles = lambda ws=None: (
+            [{"name": "own" if ws else "line"}],
+            200,
+        )
+        with patch.object(tab_layergroups, "ResourceFormDialog", Recording):
+            self.dlg._add_layer_group()
+        form = Recording.opened[-1]
+        table, root = form.get_widget("layers"), form.get_widget("root_layer")
+        table.set_rows([["topp:tasmania_roads", "line"]])
+        table.picker.setCurrentText("tasmania")
+        form.set_values({"root_layer": "topp:tasmania_roads"})
+        form.set_values({"workspace": "topp"})
+        self.assertEqual(table.pending(), "tasmania")  # Save asks for it
+        self.assertEqual(table.rows(), [["topp:tasmania_roads", "line"]])
+        texts = lambda combo: [  # noqa: E731
+            combo.itemText(i) for i in range(combo.count())
+        ]
+        # The row added before has the styles of the new workspace too.
+        styles = table.table.cellWidget(0, 1)
+        self.assertEqual(texts(styles), ["", "line", "topp:own"])
+        self.assertEqual(texts(root), ["(pick a layer)", "topp:tasmania_roads"])
+        self.assertEqual(form.get_values()["root_layer"], "topp:tasmania_roads")
+        form.set_values({"workspace": "empty"})  # it has no layer to pick
+        self.assertEqual(form.get_values()["root_layer"], "")
 
     def test_global_group_payload(self):
         self.dlg._create_layer_group_from_values(

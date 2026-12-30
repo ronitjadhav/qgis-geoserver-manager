@@ -608,6 +608,12 @@ class TestStyleFromQgisLayer(unittest.TestCase):
         form.set_values({"source": "From file"})
         form.get_widget("file").setFilePath("/tmp/main roads.sld")
         self.assertEqual(name.text(), "main_roads")
+        for source, suggested in (
+            ("From a QGIS layer", "Rivieres_2024"),
+            ("From file", "main_roads"),
+        ):
+            form.set_values({"source": source})
+            self.assertEqual(name.text(), suggested)  # of the source on screen
         name.setText("mine")
         form.get_widget("file").setFilePath("/tmp/other.sld")
         form.set_values({"source": "From a QGIS layer"})

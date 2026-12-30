@@ -604,6 +604,7 @@ class LayerPublishMixin:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         values = dlg.get_values()
+        self._last_workspace = values["workspace"]
         queue = list(zip(layers, names))
         published, failed = [], []
         gone = []  # removed from the project, or a new project, before their turn

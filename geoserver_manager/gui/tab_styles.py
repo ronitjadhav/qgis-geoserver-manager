@@ -854,6 +854,7 @@ class StyleTabMixin:
             validate=self._form_check(self._check_new_style),
         )
         name, picker = dlg.get_widget("name"), dlg.get_widget("qgis_layer")
+        file = dlg.get_widget("file")
         suggested = [""]
 
         def suggest(text):
@@ -865,10 +866,10 @@ class StyleTabMixin:
         def source_picked(source):
             if source == _SOURCE_QGIS:
                 suggest(picker.currentText())
+            elif source == _SOURCE_FILE:
+                suggest(Path(file.filePath()).stem)
 
-        dlg.get_widget("file").fileChanged.connect(
-            lambda path: suggest(Path(path).stem)
-        )
+        file.fileChanged.connect(lambda path: suggest(Path(path).stem))
         picker.currentTextChanged.connect(suggest)
         dlg.on_value_changed("source", source_picked)
         dlg.on_value_changed(

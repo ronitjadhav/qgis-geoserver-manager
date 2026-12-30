@@ -784,6 +784,7 @@ class CascadedStoreTabMixin:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         after = dlg.get_values()
+        self._last_workspace = ws_name
         body = self._cascaded_store_changes(as_typed(before), after)
         if not body:
             return

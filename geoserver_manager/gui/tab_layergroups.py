@@ -887,6 +887,12 @@ class LayerGroupTabMixin:
                 self._same_workspace(workspace_name, layer_names + group_names),
                 {1: ["", *styles]},
             )
+            root = dlg.get_widget("root_layer")
+            chosen = root.currentText()
+            for index in range(root.count() - 1, 0, -1):  # 0 is "(pick a layer)"
+                root.removeItem(index)
+            root.addItems(self._same_workspace(workspace_name, layer_names))
+            root.setCurrentIndex(max(0, root.findText(chosen)))
 
         dlg.on_value_changed("workspace", offer)
         self._wire_group_form(dlg)
@@ -938,7 +944,13 @@ class LayerGroupTabMixin:
         wanted = {style for style in styles if style}
         known = set()
         for workspace_name in {style.rpartition(":")[0] for style in wanted}:
-            known.update(self._style_choices(workspace_name or None))
+            prefix = f"{workspace_name}:" if workspace_name else ""
+            known.update(
+                prefix + self._name_of(style)
+                for style in self._fetch_list(
+                    self.gs.get_styles, workspace_name or None
+                )
+            )
         for reference in sorted(wanted):
             if reference not in known:
                 raise ValueError(

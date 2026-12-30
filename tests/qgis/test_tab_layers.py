@@ -1446,6 +1446,7 @@ class TestBatchPublish(unittest.TestCase):
             [layer.name() for _v, layer, _d in self.calls], ["a", "b", "c"]
         )
         self.assertEqual(self.calls[0][0]["workspace"], "topp")
+        self.assertEqual(self.dlg._last_workspace, "topp")  # for the next form
         self.assertEqual(len(self.successes), 1)
         self.assertTrue(self.successes[0].startswith("3 layer"))
         self.assertEqual(self.warnings, [])

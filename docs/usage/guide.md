@@ -382,9 +382,10 @@ A layer group publishes several layers as one.
 
 **Create a Layer Group:** give it a name, a title, an abstract and a mode.
 Then add the layers on the **Layers** tab: pick one (or type its name) and
-click the plus. For a group in a workspace, the lists offer only what it can
-hold. These are the layers, groups and styles of that workspace, and the
-global groups and styles. Each row has a style picker; a blank one keeps the
+click the plus. For a group in a workspace, the lists offer the layers, groups
+and styles of that workspace, and the global groups and styles. Such a group
+cannot hold a global group with something of another workspace in it: the form
+then says so. Each row has a style picker; a blank one keeps the
 layer's own default. The arrows move the selected row up or down. A row can also
 name another group, to nest it. GeoServer works out the bounds. An **Earth
 Observation Tree** also needs a root layer and its style (the default style
