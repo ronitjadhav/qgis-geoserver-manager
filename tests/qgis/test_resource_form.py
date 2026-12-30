@@ -576,17 +576,42 @@ class TestKeysAndWheel(unittest.TestCase):
         self.assertTrue(dlg.get_values()["own"])
 
     def test_a_field_tells_a_screen_reader_its_label_and_its_help(self):
-        kinds = ("text", "textarea", "checkbox", "spinbox", "combo", "list")
+        # It reads what Tab reaches: the table of a list, not the list.
+        from qgis.PyQt.QtCore import Qt
+        from qgis.PyQt.QtTest import QTest
+        from qgis.PyQt.QtWidgets import QAbstractButton, QCheckBox
+
+        kinds = "text textarea checkbox spinbox combo layer file extent list keyvalue"
+        style = {"label": "Style", "type": "combo"}
+        zoom = {"label": "Zoom", "type": "spin"}
         fields = [
             {"key": kind, "label": f"The {kind}", "type": kind, "help": f"For {kind}."}
-            for kind in kinds
+            for kind in (*kinds.split(), "table")
         ]
-        dlg = ResourceFormDialog(title="t", fields=fields)
-        for kind in kinds:
-            with self.subTest(kind):
-                widget = dlg.get_widget(kind)
-                self.assertEqual(widget.accessibleName(), f"The {kind}")
-                self.assertEqual(widget.accessibleDescription(), f"For {kind}.")
+        fields[-1]["columns"] = [{"label": "Layer"}, style, zoom]
+        dlg = ResourceFormDialog(
+            title="t", fields=fields, values={"table": [["roads", "", 1]]}
+        )
+        dlg.get_widget("table").picker.setCurrentText("rivers")
+        dlg.get_widget("table").add_button.click()
+        dlg.show()
+        self.addCleanup(dlg.close)
+        read = []
+        while (here := dlg.focusWidget()) not in [part for part, _, _ in read]:
+            read.append((here, here.accessibleName(), here.accessibleDescription()))
+            QTest.keyClick(here, Qt.Key.Key_Tab)
+        read = [
+            texts
+            for part, *texts in read
+            if isinstance(part, QCheckBox) or not isinstance(part, QAbstractButton)
+        ]
+        cells = [["Style", ""], ["Zoom", ""]] * 2
+        table = ["The table", "For table."]
+        self.assertEqual(
+            read,
+            [[f"The {kind}", f"For {kind}."] for kind in kinds.split()]
+            + [table, *cells, table],  # the rows, their cells, the picker
+        )
 
     def test_scrolling_over_a_combo_scrolls_the_form_not_the_combo(self):
         # A layer's projection policy changed under the cursor, and Save sent it.

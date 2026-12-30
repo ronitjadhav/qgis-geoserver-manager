@@ -363,9 +363,12 @@ class ResourceFormDialog(QDialog):
             wrapper.addWidget(widget)
 
             help_text = field.get("help")
-            for named in {widget, widget.focusProxy() or widget}:
-                named.setAccessibleName(field["label"])  # for a screen reader
-                named.setAccessibleDescription(help_text or "")
+            # A screen reader reads the part with the focus, not the box around it.
+            inner = widget.findChildren((QComboBox, QLineEdit, QTableView))
+            for part in (widget, *inner):
+                if not part.accessibleName():  # a cell has its column's
+                    part.setAccessibleName(field["label"])
+                    part.setAccessibleDescription(help_text or "")
             if isinstance(widget, QCheckBox):
                 label.mouseReleaseEvent = partial(_click_label, label, widget)
             if help_text:
