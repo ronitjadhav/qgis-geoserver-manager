@@ -592,17 +592,18 @@ class TestKeysAndWheel(unittest.TestCase):
         dlg = ResourceFormDialog(
             title="t", fields=fields, values={"table": [["roads", "", 1]]}
         )
-        dlg.get_widget("table").picker.setCurrentText("rivers")
-        dlg.get_widget("table").add_button.click()
+        rows = dlg.get_widget("table")
+        rows.picker.setCurrentText("rivers")
+        rows.add_button.click()
         dlg.show()
         self.addCleanup(dlg.close)
-        read = []
-        while (here := dlg.focusWidget()) not in [part for part, _, _ in read]:
-            read.append((here, here.accessibleName(), here.accessibleDescription()))
+        stops = []
+        while (here := dlg.focusWidget()) not in stops:
+            stops.append(here)
             QTest.keyClick(here, Qt.Key.Key_Tab)
         read = [
-            texts
-            for part, *texts in read
+            [part.accessibleName(), part.accessibleDescription()]
+            for part in stops
             if isinstance(part, QCheckBox) or not isinstance(part, QAbstractButton)
         ]
         cells = [["Style", ""], ["Zoom", ""]] * 2
@@ -612,6 +613,11 @@ class TestKeysAndWheel(unittest.TestCase):
             [[f"The {kind}", f"For {kind}."] for kind in kinds.split()]
             + [table, *cells, table],  # the rows, their cells, the picker
         )
+        # Both rows have the same names: their editors tell them apart.
+        editors = [
+            rows.table.cellWidget(row, column) for row in (0, 1) for column in (1, 2)
+        ]
+        self.assertEqual([part for part in stops if part in editors], editors)
 
     def test_scrolling_over_a_combo_scrolls_the_form_not_the_combo(self):
         # A layer's projection policy changed under the cursor, and Save sent it.
