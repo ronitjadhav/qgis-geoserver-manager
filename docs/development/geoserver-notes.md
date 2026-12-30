@@ -264,6 +264,10 @@ carries a `TODO(#1)` comment at the call site.
   - GeoServer cuts a transverse Mercator map 45 degrees from the central meridian. So a
     layer more than 30 degrees outside the CRS's area of use stays in EPSG:4326.
 
+  The area of use of some CRSs crosses 180 degrees: EPSG:3851 goes from 161 to -171.
+  QGIS warps an EPSG:4326 image to the wrong place there, so the project's CRS matters
+  most in these.
+
   This misses four old grids. GeoServer draws EPSG:2066, 3407, 24100 and 24370 between 18
   and 46 km too far north.
 

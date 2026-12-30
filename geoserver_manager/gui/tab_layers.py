@@ -19,6 +19,7 @@ from qgis.core import (
     QgsNetworkAccessManager,
     QgsProject,
     QgsRasterLayer,
+    QgsRectangle,
     QgsSettings,
     QgsVectorLayer,
 )
@@ -1760,14 +1761,23 @@ class LayerTabMixin:
 
     def _draws_in(self, crs, workspace, extent):
         """Whether GeoServer draws a layer of this WGS 84 extent right in `crs`."""
-        east, north = Qgis.CrsAxisDirection.East, Qgis.CrsAxisDirection.North
+        axis, area = Qgis.CrsAxisDirection, crs.bounds()
+        west, east = area.xMinimum(), area.xMaximum()
+        # Across 180 degrees (New Zealand, Alaska) the west is the larger one.
+        parts = [(west, east)] if west <= east else [(west, 180), (-180, east)]
         if (
             not crs.authid().startswith("EPSG:")
             or crs.isGeographic()  # EPSG:4326 looks the same
             # QGIS turns the images of one that counts to the west or the south.
-            or crs.axisOrdering() not in ([east, north], [north, east])
+            or crs.axisOrdering()
+            not in ([axis.East, axis.North], [axis.North, axis.East])
             # GeoServer cuts a UTM map 45 degrees from the middle of its zone.
-            or not crs.bounds().buffered(30).contains(extent)
+            or not any(
+                QgsRectangle(west, area.yMinimum(), east, area.yMaximum())
+                .buffered(30)
+                .contains(extent)
+                for west, east in parts
+            )
         ):
             return False
         # The capabilities list codes that GeoServer cannot decode. Asked for a map

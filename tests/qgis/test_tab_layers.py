@@ -873,6 +873,10 @@ class TestAddToQgis(unittest.TestCase):
                 ("EPSG:6933", world, "EPSG:4326", True),  # empty
                 ("EPSG:2056", france, "EPSG:4326", True),
                 ("EPSG:4258", france, "EPSG:4326", False),
+                # Their areas cross 180 degrees: from 172 to -130, 161 to -171.
+                ("EPSG:3338", (-168, 55, -141, 71), "EPSG:3338", True),  # Alaska
+                ("EPSG:3851", (166, -47, 179, -34), "EPSG:3851", True),  # New Zealand
+                ("EPSG:3338", france, "EPSG:4326", False),
                 ("ESRI:54030", world, "EPSG:4326", False),
                 ("", france, "EPSG:4326", False),
             ):
