@@ -85,11 +85,11 @@ class TestLayerPreview(unittest.TestCase):
         """A style that asks for a missing attribute: QGIS wrote the reason in
         its log only, and the window showed a white map without a word."""
 
-        def refused(name, server="http://gs"):
+        def refused(name, server="http://gs", about=""):
             QgsMessageLog.logMessage(
                 "Map request error (Status: 200; Response: <ServiceExceptionReport>"
                 "<ServiceException>\n No &apos;nope&apos; in "
-                f"{unquote(name).replace('&', '&amp;')}\n"
+                f"{unquote(name).replace('&', '&amp;')}{about}\n"
                 "</ServiceException></ServiceExceptionReport>; URL: "
                 f"{server}/geoserver/ws/ows?REQUEST=GetMap&LAYERS={name}&STYLES=)",
                 "WMS",
@@ -104,6 +104,9 @@ class TestLayerPreview(unittest.TestCase):
         refused("other")  # a layer of the project, or of another preview
         refused("a %26 b", "http://production")  # its namesake in the project
         refused("a %26 b%26c")  # its name only starts like this one
+        # One that draws this layer, and names its request in the answer.
+        mine = " of http://gs/geoserver/ws/ows?REQUEST=GetMap&LAYERS=a %26 b&STYLES="
+        refused("a %26 b", "http://production", mine)
         self.assertTrue(dlg.message.isHidden())
         refused("a %26 b")  # as QGIS writes it
         dlg.canvas.mapCanvasRefreshed.emit()
