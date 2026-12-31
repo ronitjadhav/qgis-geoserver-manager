@@ -1992,8 +1992,8 @@
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../gui/dlg_main.py" line="2496" />
-        <source>'{}' was saved, but GeoServer cannot read it: {} Check the connection, the path and the password. The server log says why: Server tab, Logging, Show the log.</source>
+        <location filename="../../gui/dlg_main.py" line="2500" />
+        <source>GeoServer cannot read '{}' ({}). Check the connection, the path and the password. The server log says why: Server tab, Logging, Show the log.</source>
         <translation type="unfinished" />
     </message>
     <message numerus="yes">
@@ -3785,6 +3785,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../gui/tab_layers.py" line="541" />
+        <source>GeoServer's own default</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../gui/tab_layers.py" line="540" />
         <source>The smallest value</source>
         <translation type="unfinished" />
@@ -3969,6 +3974,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_layers.py" line="731" />
         <source>The {} dimension's default needs a reference value.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers.py" line="741" />
+        <source>GeoServer cannot read the reference value '{}'. Write a time as 2026-01-01T00:00:00Z, an elevation as a number.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -4237,6 +4247,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_layers.py" line="1516" />
         <source>Style '{}' left as it is.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers.py" line="1580" />
+        <source>Style '{}' uploaded, but not made the default style of '{}'</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -5253,13 +5268,8 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../gui/tab_styles.py" line="702" />
-        <source>No raster layer to draw this raster style's legend with. GetLegendGraphic needs one.</source>
-        <translation type="unfinished" />
-    </message>
-    <message>
-        <location filename="../../gui/tab_styles.py" line="708" />
-        <source>No vector layer to draw the legend with. GetLegendGraphic needs one.</source>
+        <location filename="../../gui/tab_styles.py" line="682" />
+        <source>The legend of this style is the image {}</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -5767,6 +5777,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_workspaces.py" line="587" />
         <source>Workspace '{}' already exists.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_workspaces.py" line="604" />
+        <source>Workspace '{}' is no longer on the server: it was deleted or renamed since the form opened. Refresh the list.</source>
         <translation type="unfinished" />
     </message>
     <message>

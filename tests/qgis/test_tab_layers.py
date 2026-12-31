@@ -12,13 +12,14 @@ Usage from the repo root folder:
 """
 
 # standard library
+import copy
 import re
 import shutil
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from qgis.core import (
     Qgis,
@@ -35,7 +36,7 @@ from geoserver_manager.gui import tab_layers, tab_layers_publish
 from geoserver_manager.gui.dlg_main import GeoServerMainDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import FakePrefs, SyncDialog
+from tests.qgis.sync_dialog import FakePrefs, SyncDialog, refusal
 
 start_app()
 
@@ -584,8 +585,8 @@ class TestEveryLayerType(unittest.TestCase):
         windows, reads = [], []
 
         class Window:
-            def __init__(inner, title, layer, bbox=None, parent=None):
-                windows.append((title, layer, bbox, parent))
+            def __init__(inner, title, layer, bbox=None, parent=None, reason=""):
+                windows.append((title, layer, bbox, parent, reason))
 
             def show(inner):
                 pass
@@ -598,8 +599,9 @@ class TestEveryLayerType(unittest.TestCase):
         ):
             self.dlg._preview_layer(self.rows["sfdem"])
 
-        title, layer, bbox, parent = windows[0]
+        title, layer, bbox, parent, reason = windows[0]
         self.assertEqual(title, "sf:sfdem")
+        self.assertEqual(reason, "")  # the window then shows QGIS's own words
         self.assertEqual(reads, [])
         self.assertIsNone(bbox)
         self.assertIs(parent, self.dlg)
@@ -609,6 +611,40 @@ class TestEveryLayerType(unittest.TestCase):
         from qgis.core import QgsProject
 
         self.assertNotIn(layer.id(), QgsProject.instance().mapLayers())
+
+    def test_geoserver_says_why_qgis_cannot_load_a_previewed_layer(self):
+        # QGIS says "Cannot calculate extent" for a disabled layer, a table
+        # that is gone and a wrong database password alike.
+        asked, reasons = [], []
+
+        def answer(method, path, params):
+            asked.append((method, path, params["request"], params["layers"]))
+            text = "<ServiceException>Schema 'x' does not exist.</ServiceException>"
+            return SimpleNamespace(text=text)
+
+        endpoints = SimpleNamespace(
+            wms=lambda: "/wms", workspace_wms=lambda name: f"/{name}/wms"
+        )
+        self.dlg.gs.ows_service = SimpleNamespace(ows_endpoints=endpoints)
+        with (
+            patch.object(self.dlg, "_raw_rest", answer),
+            patch.object(
+                tab_layers,
+                "LayerPreviewDialog",
+                lambda *args, reason, **kwargs: reasons.append(reason) or Mock(),
+            ),
+        ):
+            self.dlg._preview_layer(self.rows["sfdem"])
+            # Asked there as the preview asks. The global service does not know
+            # the layers of an isolated workspace.
+            self.assertEqual(asked, [("get", "/sf/wms", "GetMap", "sfdem")])
+            self.assertEqual(reasons, ["Schema 'x' does not exist."])
+            self.dlg._map_refusal("global group")
+            self.dlg._map_refusal("a b:roads")
+            self.assertEqual(
+                [(path, layers) for _get, path, _map, layers in asked[1:]],
+                [("/wms", "global group"), ("/a%20b/wms", "roads")],
+            )
 
 
 class TestLayerDetailPrefill(unittest.TestCase):
@@ -746,6 +782,11 @@ class TestAddToQgis(unittest.TestCase):
         group, _ = GeoServerMainDialog._layer_uri("WMS", self.BASE, "tasmania")
         self.assertIn("layers=tasmania&", group)
         self.assertIn("url=http://gs.example.org/geoserver/ows&", group)
+
+    def test_an_ampersand_does_not_cut_the_name(self):
+        for protocol in ("WMS", "WMTS"):
+            uri, _ = GeoServerMainDialog._layer_uri(protocol, self.BASE, "topp:a&b")
+            self.assertIn("&layers=a%26b&", uri)
 
     def test_qgis_stays_on_the_plugins_url_behind_a_proxy(self):
         """GetMap went to the address the capabilities advertise, an inside
@@ -1197,6 +1238,30 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(ds.count(), 0)
         self.assertEqual(table.count(), 0)
 
+    def test_a_store_geoserver_cannot_open_says_why_in_the_form(self):
+        """Its table list was empty, and only the log said why."""
+
+        def tables(ws, ds):
+            raise RuntimeError(f"HTTP 404: Could not load datastore: {ds}")
+
+        self.dlg._available_tables = tables
+        with patch.object(tab_layers_publish, "ResourceFormDialog", Rejecting):
+            self.dlg._publish_layer()
+        form = Rejecting.opened[-1]
+        said = form._validation_label
+
+        def shown():
+            return "" if said.isHidden() else said.text()
+
+        reason = "HTTP 404: Could not load datastore: taz_shapes"
+        self.assertEqual(shown(), reason)
+        form.get_widget("workspace").setCurrentText("empty")
+        self.assertEqual(shown(), "")
+        form.get_widget("workspace").setCurrentText("topp")
+        self.assertEqual(shown(), reason)
+        form.set_values({"source": tab_layers_publish._SOURCE_QGIS})
+        self.assertEqual(shown(), "")
+
     def test_a_raster_hides_the_style_option_it_ignores(self):
         from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
 
@@ -1378,19 +1443,6 @@ class TestPublishSuggestions(unittest.TestCase):
         self.assertEqual(self.texts(form)[1:], ["", "", []])
         form.set_values({"source": tab_layers_publish._SOURCE_QGIS})
         self.assertEqual(self.texts(form), self.GAUGES)
-
-    def test_a_form_opened_again_is_as_it_was(self):
-        form = self.form(layer=self.gauges)
-        form.set_values({"abstract": ""})
-        form = self.form(typed=form.get_values())
-        self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", self.GAUGES[3]])
-        form.get_widget("qgis_layer").setLayer(self.rivers)
-        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
-        form.set_values({"name": "Gauges_new"})
-        form = self.form(typed=form.get_values())
-        for layer in (self.gauges, self.rivers):
-            form.get_widget("qgis_layer").setLayer(layer)
-            self.assertEqual(self.texts(form)[0], "Gauges_new")
 
 
 class TestBatchPublish(unittest.TestCase):
@@ -3353,10 +3405,26 @@ class TestSqlView(unittest.TestCase):
         # A proxy 502 or a dropped connection says nothing about the SQL.
         self.record([STORED, ConnectionError("Connection reset")])
         after = dict(SQL_VALUES, name="pts", srs="EPSG:4326", sql="SELECT 2")
-        with self.assertRaises(RuntimeError) as ctx:
+        with self.assertRaises(PartlySaved) as ctx:
             self.dlg._save_view("topp", "pg", after)
         self.assertIn("saved, but reading it back failed", str(ctx.exception))
         self.assertEqual([method for method, _, _ in self.sent], ["get", "put", "get"])
+
+    def test_a_saved_view_that_cannot_be_read_is_not_called_unsaved(self):
+        # "Layer saved, but not its SQL view: The SQL view was saved, but …"
+        def saved(*args):
+            raise PartlySaved("The SQL view was saved, but reading it back failed")
+
+        self.dlg._save_view = saved
+        self.dlg._raw_rest = lambda *args, **kwargs: None
+        self.dlg._check_layer_edit = lambda *args: None
+        before = dict(SQL_VALUES, name="pts", srs="EPSG:4326", title="Points")
+        after = dict(before, title="New", sql="SELECT 2")
+        with self.assertRaises(PartlySaved) as ctx:
+            self.dlg._save_layer(
+                ["pts", "topp", tab_layers.VECTOR, "pg"], before, after
+            )
+        self.assertTrue(str(ctx.exception).startswith("The SQL view was saved"))
 
     def test_an_edit_keeps_the_views_own_srid(self):
         # The data's CRS and the layer's declared SRS differ on purpose.
@@ -3377,6 +3445,13 @@ class TestSqlView(unittest.TestCase):
         self.dlg._save_view("topp", "pg", after)
         (entry,) = self.sent[1][2]["featureType"]["metadata"]["entry"]
         self.assertEqual(entry["virtualTable"]["geometry"]["srid"], 2056)
+
+
+def dimensioned(default):
+    """DIMENSIONED, its time with this default value, or with none stored."""
+    stored = copy.deepcopy(DIMENSIONED)
+    stored["metadata"]["entry"][1]["dimensionInfo"]["defaultValue"] = default
+    return stored
 
 
 DIMENSIONED = {
@@ -3473,6 +3548,98 @@ class TestDimensions(unittest.TestCase):
                 self.dlg._check_dimensions(values)
             self.assertIn(said, str(ctx.exception))
 
+    def test_a_reference_value_geoserver_cannot_read_is_refused(self):
+        """It was saved in green; the layer then left the capabilities."""
+        for typed in (
+            {"time_default": "NEAREST", "time_reference": "2026-01-05"},
+            {
+                "elevation_enabled": True,
+                "elevation_attribute": "z",
+                "elevation_default": "FIXED",
+                "elevation_reference": "10 m",
+            },
+        ):
+            with self.subTest(typed=typed), self.assertRaises(ValueError) as ctx:
+                self.dlg._check_dimensions(dict(self.values, **typed))
+            self.assertIn("cannot read the reference value", str(ctx.exception))
+        self.dlg._check_dimensions(
+            dict(self.values, time_default="NEAREST", time_reference="current")
+        )
+
+    def test_a_reference_stored_by_another_client_blocks_no_other_edit(self):
+        stored = dimensioned({"strategy": "NEAREST", "referenceValue": "2026-01-05"})
+        seen = []
+
+        class Saving(ResourceFormDialog):
+            def exec(inner):
+                for key, text in (("title", "New"), ("time_reference", "2026-01-06")):
+                    inner.get_widget(key).setText(text)
+                    inner._on_accept()
+                    seen.append((bool(inner.result()), inner._validation_label.text()))
+                    inner.setResult(0)
+                return QDialog.DialogCode.Rejected
+
+        answer = Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
+        self.dlg._raw_rest = lambda method, path, **kwargs: answer
+        self.dlg._check_layer_edit = lambda ws, name, changes: None
+        with patch.object(tab_layers, "ResourceFormDialog", Saving):
+            self.dlg._show_layer_info(list(ROW))
+        self.assertEqual(seen[0], (True, ""))
+        self.assertFalse(seen[1][0])
+        self.assertIn("'2026-01-06'", seen[1][1])
+
+    def test_a_dimension_that_did_not_change_is_not_checked(self):
+        # A time that another client stored blocked the elevation. Its steps have
+        # no size either, and the save wrote one.
+        stored = dimensioned({"strategy": "FIXED", "referenceValue": "2026-1-5"})
+        time = stored["metadata"]["entry"][1]
+        time["dimensionInfo"]["presentation"] = "DISCRETE_INTERVAL"
+        said, saved = [], []
+
+        class Saving(ResourceFormDialog):
+            def exec(inner):
+                if said:  # opened again
+                    return QDialog.DialogCode.Rejected
+                inner.get_widget("elevation_enabled").setChecked(True)
+                inner.set_values({"elevation_default": "FIXED"})
+                for reference in ("10 m", "10"):
+                    inner.set_values({"elevation_reference": reference})
+                    inner._on_accept()
+                    said.append(inner._validation_label.text())
+                return inner.result()
+
+        def raw_rest(method, path, json=None, **kwargs):
+            if method == "put":
+                saved.extend(json["featureType"]["metadata"]["entry"])
+            return Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
+
+        self.dlg._raw_rest = raw_rest
+        self.dlg._load_layers = lambda: None
+        with patch.object(tab_layers, "ResourceFormDialog", Saving):
+            self.dlg._show_layer_info(list(ROW))
+        self.assertIn("'10 m'", said[0])
+        self.assertIn(time, saved)
+        self.assertEqual(
+            saved[-1]["dimensionInfo"]["defaultValue"]["referenceValue"], "10"
+        )
+
+        both = dict(self.values, elevation_enabled=True, time_reference="now")
+        self.assertEqual(
+            self.dlg._dimensions_changed(self.values, both), ["time", "elevation"]
+        )
+        with self.assertRaisesRegex(ValueError, "elevation dimension needs"):
+            self.dlg._save_layer(list(ROW), self.values, both)
+
+    def test_geoservers_own_default_is_offered_and_shown_when_none_is_stored(self):
+        """The form showed the smallest value, and the next Save of the tab
+        stored it: the map went from the newest day to the oldest."""
+        self.values = self.dlg._layer_form_values(ROW, dimensioned(None))
+        form = self.form()
+        self.assertEqual(form.get_values()["time_default"], "BUILTIN")
+        self.assertEqual(
+            form.get_widget("time_default").currentText(), "GeoServer's own default"
+        )
+
     def test_a_dimension_saved_keeps_the_other_metadata(self):
         sent = []
 
@@ -3484,7 +3651,7 @@ class TestDimensions(unittest.TestCase):
         after = dict(
             self.values, name="d", elevation_enabled=True, elevation_attribute="z"
         )
-        self.dlg._save_dimensions("topp", "pg", after)
+        self.dlg._save_dimensions("topp", "pg", after, ["elevation"])
         (_get, (method, body)) = sent
         keys = [e["@key"] for e in body["featureType"]["metadata"]["entry"]]
         self.assertEqual(keys, ["cachingEnabled", "time", "elevation"])
@@ -3762,7 +3929,6 @@ class TestRefusedLayerEditReopens(unittest.TestCase):
         }
         dlg._load_layers = lambda: None
         errors = []
-        dlg.show_error_message = errors.append
         attempts = []
 
         def refuse(row, before, after):
@@ -3779,12 +3945,13 @@ class TestRefusedLayerEditReopens(unittest.TestCase):
                     inner.get_widget("title").setText("Roads, typed")
                     inner.get_widget("srs").setText("EPSG:999999")
                     return QDialog.DialogCode.Accepted
+                errors.append(refusal(inner))
                 return QDialog.DialogCode.Rejected  # the user gives up
 
         with patch.object(tab_layers, "ResourceFormDialog", Editing):
             dlg._show_layer_info(["roads", "topp", "VECTOR", "pg"])
         self.assertEqual(attempts, ["Roads, typed"])
-        self.assertEqual(len(errors), 1)
+        self.assertIn("calculating native bounds", errors[0])
         self.assertEqual(len(opened), 2)
         self.assertEqual(opened[1]["title"], "Roads, typed")  # as typed
         self.assertEqual(opened[1]["srs"], "EPSG:999999")

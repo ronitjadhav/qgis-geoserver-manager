@@ -151,7 +151,7 @@ class LayerPublishMixin:
                 ).format(name, found, store_type)
             )
 
-    def _available_tables(self, workspace_name, datastore_name):
+    def _available_tables(self, workspace_name, datastore_name, listing="available"):
         """Tables of a datastore that are not published as layers yet.
 
         TODO(#1): upstream as get_available_feature_types(ws, ds); the
@@ -161,7 +161,7 @@ class LayerPublishMixin:
         path = self.gs.rest_service.rest_endpoints.featuretypes(
             workspace_name, datastore_name
         )
-        payload = self._raw_rest("get", path, params={"list": "available"}).json()
+        payload = self._raw_rest("get", path, params={"list": listing}).json()
         return sorted(self._unwrap(payload, "list", "string"))
 
     def _publish_fields(self, workspace_names):
@@ -322,6 +322,7 @@ class LayerPublishMixin:
 
     def _on_publish_source_changed(self, dlg, source):
         """Show the fields of the chosen source only."""
+        dlg.refuse("")  # it was said of the other source
         wanted = _SOURCE_FIELDS.get(source, ())
         for key in {key for keys in _SOURCE_FIELDS.values() for key in keys}:
             dlg.set_field_visible(key, key in wanted)
@@ -373,8 +374,8 @@ class LayerPublishMixin:
     def _refill_publish_combos(self, dlg, workspace=None, datastore=None):
         """Cascade: workspace -> its datastores -> the store's unpublished tables.
 
-        A fetch that fails leaves its combo empty (and logs why); the required
-        check then stops Save with the empty combo highlighted. The QGIS
+        A fetch that fails leaves its combo empty, and the form says why; the
+        required check then stops Save with the empty combo highlighted. The QGIS
         source never reads these combos, so a workspace change there costs
         nothing; switching back to the table source fills them.
         """
@@ -385,6 +386,7 @@ class LayerPublishMixin:
         ds_combo = dlg.get_widget("datastore")
         table_combo = dlg.get_widget("table")
         workspace = workspace or ws_combo.currentText()
+        problem = ""
 
         if datastore is None:
             ds_combo.blockSignals(True)  # the table refill below is explicit
@@ -394,6 +396,7 @@ class LayerPublishMixin:
                     self._wait_for(lambda: self._datastore_names(workspace))
                 )
             except Exception as e:
+                problem = self._error_text(e)
                 self.log(f"Could not list datastores of {workspace}: {e}")
             ds_combo.blockSignals(False)
             datastore = ds_combo.currentText()
@@ -405,7 +408,9 @@ class LayerPublishMixin:
                     self._wait_for(lambda: self._available_tables(workspace, datastore))
                 )
             except Exception as e:
+                problem = self._error_text(e)
                 self.log(f"Could not list tables of {workspace}/{datastore}: {e}")
+        dlg.refuse(problem)
 
     def _publish_workspaces(self):
         """The workspaces a publish form offers, or None once a failure or an
@@ -442,13 +447,11 @@ class LayerPublishMixin:
         else:
             self._refuse_vector_clash(ws_name, name, values)
 
-    def _publish_layer(self, layer=None, typed=None):
+    def _publish_layer(self, layer=None):
         """Open the publish form: pick workspace, datastore and table.
 
         :param layer: a project layer to preselect as the source, which is how
             the layer tree's *Publish to GeoServer* entry opens this form.
-        :param typed: the form's values GeoServer refused after it closed: the
-            form opens again with them, its combos refilled.
         """
         workspace_names = self._publish_workspaces()
         if workspace_names is None:
@@ -463,7 +466,6 @@ class LayerPublishMixin:
                 "datastore) or as a GeoTIFF (a raster becomes a coverage store).",
             ),
             fields=self._publish_fields(workspace_names),
-            values=typed,
             parent=self,
             ok_label=translate("LayerPublishMixin", "Publish"),
             validate=self._form_check(self._check_publish_form),
@@ -485,18 +487,7 @@ class LayerPublishMixin:
         dlg.get_widget("qgis_layer").layerChanged.connect(
             lambda layer: self._on_publish_layer_picked(dlg, layer)
         )
-        if typed is not None:
-            if typed["source"] == _SOURCE_QGIS:
-                dlg.get_widget("qgis_layer").setLayer(typed["qgis_layer"])
-            self._on_publish_source_changed(dlg, typed["source"])
-            if typed["source"] != _SOURCE_QGIS:
-                # The source's refill picked the first store: the typed one.
-                dlg.set_values({"datastore": typed["datastore"]})
-                if typed["source"] == _SOURCE_TABLE:
-                    dlg.set_values({"table": typed["table"]})
-            else:  # a text the user had emptied stays empty
-                dlg.set_values({key: typed[key] for key in _NO_TEXTS})
-        elif layer is not None:
+        if layer is not None:
             # The layer first: switching the source prefills the name from
             # whichever layer the combo shows at that moment. The table
             # source's combos are not filled: that source is not shown.
@@ -504,21 +495,23 @@ class LayerPublishMixin:
             dlg.set_values({"source": _SOURCE_QGIS})
         else:
             self._on_publish_source_changed(dlg, _SOURCE_TABLE)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_publish)
 
+    def _submit_publish(self, dlg):
+        """Publish what the form describes, or start its upload."""
         values = dlg.get_values()
         if values.get("source") == _SOURCE_QGIS:
+            if not self._upload_slot_free(dlg):
+                return
             # The checks and the export raise here, under the wait cursor; the
             # upload then streams in a task and reports itself.
-            started = self._run_action(
+            self._run_action(
                 lambda: self._publish_qgis_layer(values),
                 translate("LayerPublishMixin", "Failed to publish '{}'").format(
                     geoserver_name(values["name"])
                 ),
+                form=dlg,
             )
-            if started is False:
-                self._publish_layer(typed=values)
             return
         if values.get("source") == _SOURCE_SQL:
             published, publish = values["view_name"], self._publish_sql_view
@@ -527,6 +520,7 @@ class LayerPublishMixin:
         done = self._run_action(
             lambda: self._wait_for_save(lambda: publish(values)),
             translate("LayerPublishMixin", "Failed to publish '{}'").format(published),
+            form=dlg,
         )
         if done:
             self.show_success_message(
@@ -535,10 +529,6 @@ class LayerPublishMixin:
                 )
             )
             self._load_layers()
-        elif done is False:
-            # Refused after the form closed (a query GeoServer cannot run): back
-            # in the form, as typed.
-            self._publish_layer(typed=values)
 
     def _publish_layers(self, layers):
         """Publish several project layers into one workspace, one after another.

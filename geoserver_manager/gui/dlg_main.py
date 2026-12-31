@@ -2285,10 +2285,12 @@ class GeoServerMainDialog(
             return f"{detail} ({error})"
         return detail
 
-    def _report_failure(self, failure_message, error):
+    def _report_failure(self, failure_message, error, form=None):
         """A failed action: the same line in the banner and in the QGIS log,
-        where a request that never reached GeoServer keeps its cause too."""
-        self.show_error_message(f"{failure_message}: {self._error_text(error)}")
+        where a request that never reached GeoServer keeps its cause too. A
+        `form` gets the line in place of the banner, which it would hide."""
+        say = self.show_error_message if form is None else form.refuse
+        say(f"{failure_message}: {self._error_text(error)}")
         self.log(
             f"{failure_message}: {self._logged_error(error)}",
             log_level=Qgis.MessageLevel.Critical,
@@ -2326,7 +2328,7 @@ class GeoServerMainDialog(
         except Exception as error:
             raise PartlySaved(f"{done}: {self._error_text(error)}") from error
 
-    def _run_action(self, action, failure_message):
+    def _run_action(self, action, failure_message, form=None):
         """Run a server action under a wait cursor and report if it fails.
 
         For the inline work that is left: a form's checks and export before an
@@ -2334,7 +2336,8 @@ class GeoServerMainDialog(
         "<failure_message>: <error>", the QGIS log gets the same, and False
         comes back so the caller can stop. None comes back when the user
         stopped waiting (the save may still land) or when part of the save
-        landed (the tab reloads): a form reopens on a refusal only.
+        landed (the tab reloads). `form` is the one whose Save this is: it gets
+        the failure in place of the message bar, and opens again (see its run).
         """
         self.setCursor(Qt.CursorShape.WaitCursor)
         try:
@@ -2354,15 +2357,17 @@ class GeoServerMainDialog(
                         "tab reloads when it answers."
                     )
                 )
+            elif form is not None:  # nothing was sent: back to the form
+                form.refuse(failure_message)
             return None
         except Exception as e:
-            self._report_failure(failure_message, e)
+            self._report_failure(failure_message, e, form)
             return False
         finally:
             if not sip.isdeleted(self):  # unloaded while the action waited
                 self.unsetCursor()
 
-    def _fetch(self, action, failure_message, in_worker=True, stop=None):
+    def _fetch(self, action, failure_message, in_worker=True, stop=None, form=None):
         """_run_action for reads: return the value, or None after reporting.
 
         The read runs in a worker thread (see _wait_for), so a server that
@@ -2375,7 +2380,7 @@ class GeoServerMainDialog(
             if in_worker
             else (lambda fn: fn())
         )
-        if self._run_action(lambda: result.append(run(action)), failure_message):
+        if self._run_action(lambda: result.append(run(action)), failure_message, form):
             return result[0]
         return None
 
@@ -2473,10 +2478,9 @@ class GeoServerMainDialog(
         """A form's `validate`: check(values) behind the waiting box, before
         the form closes.
 
-        A refusal (a name that is taken) then stays in the form, with what
-        was typed: checked after it closed, a whole PostGIS form had to be
-        typed again, its password included. check() only reads; the save
-        runs after the form closed, as before, and checks again.
+        A refusal (a name that is taken) then shows in the form, before
+        anything is sent. check() only reads; the save runs after the form
+        closed, and checks again.
         """
 
         def validate(values):
@@ -2660,7 +2664,7 @@ class GeoServerMainDialog(
         show(first)
 
     def _warn_if_store_unreachable(self, name, read, was=None):
-        """After a store was saved: make GeoServer open it, and say so if it cannot.
+        """After a save or a reset: make GeoServer open the store, say if it cannot.
 
         GeoServer stores whatever URL, path or password it is given and only
         fails when a layer is listed or drawn. `read()` is a cheap GET that
@@ -2678,10 +2682,10 @@ class GeoServerMainDialog(
         except Exception as error:  # the reason is what the user needs
             item = self.show_warning_message(
                 self.tr(
-                    "'{}' was saved, but GeoServer cannot read it: {} Check the "
-                    "connection, the path and the password. The server log says "
-                    "why: Server tab, Logging, Show the log."
-                ).format(name, self._error_text(error))
+                    "GeoServer cannot read '{}' ({}). Check the connection, the "
+                    "path and the password. The server log says why: Server tab, "
+                    "Logging, Show the log."
+                ).format(name, self._error_text(error).rstrip("."))
             )
         self._problem(("store", server, name), item)
 
@@ -2850,17 +2854,17 @@ class GeoServerMainDialog(
 
     # -- Uploads shared by the tabs ------------------------------------------
 
-    def _upload_slot_free(self):
-        """True when an upload can start; else say so and return False.
+    def _upload_slot_free(self, form=None):
+        """True when an upload can start; else say so (in the `form` whose
+        Save asked for it) and return False.
 
         Callers check this *before* exporting: an export can take minutes and
         a refusal after it would leave the exported file behind.
         """
         if self._upload is None:
             return True
-        self.show_warning_message(
-            self.tr("An upload is already running. Wait for it or cancel it.")
-        )
+        say = self.show_warning_message if form is None else form.refuse
+        say(self.tr("An upload is already running. Wait for it or cancel it."))
         return False
 
     def _upload_file(

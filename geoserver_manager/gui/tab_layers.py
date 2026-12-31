@@ -41,6 +41,7 @@ from geoserver_manager.toolbelt.payload import (
     dimension_form_values,
     keyword_list,
     metadata_entries,
+    reads_reference,
     text_of,
     unwrap,
     view_form_values,
@@ -592,6 +593,7 @@ class LayerTabMixin:
             ),
         ]
         strategies = [
+            (translate("LayerTabMixin", "GeoServer's own default"), "BUILTIN"),
             (translate("LayerTabMixin", "The smallest value"), "MINIMUM"),
             (translate("LayerTabMixin", "The largest value"), "MAXIMUM"),
             (
@@ -742,11 +744,12 @@ class LayerTabMixin:
 
     @staticmethod
     def _dimensions_changed(before, after):
-        """Whether the form changed a dimension. Pure.
+        """The dimensions the form changed. Pure.
 
         A dimension off before and after is unchanged: its fields are not
         saved, and an empty attribute reads back as the combo's first one.
         """
+        changed = []
         for dimension in DIMENSIONS:
             on = f"{dimension}_enabled"
             if on not in before or not (before[on] or after.get(on)):
@@ -756,13 +759,13 @@ class LayerTabMixin:
                 for key in before
                 if key.startswith(f"{dimension}_") and not key.endswith("_choices")
             ):
-                return True
-        return False
+                changed.append(dimension)
+        return changed
 
     @staticmethod
-    def _check_dimensions(values):
+    def _check_dimensions(values, dimensions=DIMENSIONS):
         """Refuse a dimension GeoServer would store and then break on. Pure."""
-        for dimension in DIMENSIONS:
+        for dimension in dimensions:
             if not values.get(f"{dimension}_enabled"):
                 continue
             name = (
@@ -778,15 +781,24 @@ class LayerTabMixin:
                         "none it can use.",
                     ).format(name)
                 )
-            if (
-                values.get(f"{dimension}_default") in ("NEAREST", "FIXED")
-                and not (values.get(f"{dimension}_reference") or "").strip()
-            ):
+            strategy = values.get(f"{dimension}_default")
+            reference = (values.get(f"{dimension}_reference") or "").strip()
+            if strategy in ("NEAREST", "FIXED") and not reference:
                 raise ValueError(
                     translate(
                         "LayerTabMixin",
                         "The {} dimension's default needs a reference value.",
                     ).format(name)
+                )
+            if strategy in ("NEAREST", "FIXED") and not reads_reference(
+                dimension, strategy, reference
+            ):
+                raise ValueError(
+                    translate(
+                        "LayerTabMixin",
+                        "GeoServer cannot read the reference value '{}'. Write a "
+                        "time as 2026-01-01T00:00:00Z, an elevation as a number.",
+                    ).format(reference)
                 )
             if (
                 dimension == "elevation"
@@ -911,7 +923,7 @@ class LayerTabMixin:
         """Open a layer: an edit form for a vector or a raster, a view for a
         cascaded layer.
 
-        :param typed: the form's values GeoServer refused after it closed:
+        :param typed: values that fill the form in place of the server's:
             the form opens again with them, the server's state as `before`.
 
         Save sends one partial PUT with only what changed: GeoServer merges it
@@ -960,7 +972,7 @@ class LayerTabMixin:
             values = dict(values, **typed)
 
         def check(after):
-            self._check_dimensions(after)
+            self._check_dimensions(after, self._dimensions_changed(before, after))
             self._check_layer_edit(
                 ws_name, name, self._layer_changes(before, after, kind)[0] or {}
             )
@@ -975,8 +987,11 @@ class LayerTabMixin:
             parent=self,
             validate=self._form_check(check),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_layer, row_data, before)
+
+    def _submit_layer(self, dlg, row_data, before):
+        """Save the edit form; `before` is what the server had."""
+        name, kind = row_data[0], row_data[2]
         after = dlg.get_values()
         if self._layer_changes(before, after, kind)[0] is None and not (
             self._view_changed(before, after) or self._dimensions_changed(before, after)
@@ -989,15 +1004,13 @@ class LayerTabMixin:
                 lambda: self._save_layer(row_data, before, after)
             ),
             translate("LayerTabMixin", "Failed to save layer '{}'").format(name),
+            form=dlg,
         )
         if saved:
             self.show_success_message(
                 translate("LayerTabMixin", "Layer '{}' saved.").format(after["name"])
             )
             self._load_layers()
-        elif saved is False:
-            # Refused after the form closed: back in the form, as typed.
-            self._show_layer_info(row_data, typed=after)
 
     @staticmethod
     def _layer_changes(before, after, kind):
@@ -1140,7 +1153,7 @@ class LayerTabMixin:
             try:
                 self._save_view(ws_name, store, after)
             except Exception as error:
-                if not saved:
+                if not saved or isinstance(error, PartlySaved):
                     raise
                 raise PartlySaved(
                     translate(
@@ -1148,10 +1161,11 @@ class LayerTabMixin:
                     ).format(after["name"], self._error_text(error))
                 ) from error
             saved = True
-        if self._dimensions_changed(before, after):
+        changed = self._dimensions_changed(before, after)
+        if changed:
             try:
-                self._check_dimensions(after)
-                self._save_dimensions(ws_name, store, after)
+                self._check_dimensions(after, changed)
+                self._save_dimensions(ws_name, store, after, changed)
             except Exception as error:
                 if not saved:
                     raise
@@ -1161,8 +1175,8 @@ class LayerTabMixin:
                     ).format(after["name"], self._error_text(error))
                 ) from error
 
-    def _save_dimensions(self, ws_name, store, values):
-        """PUT the layer's time and elevation, keeping its other metadata.
+    def _save_dimensions(self, ws_name, store, values, changed):
+        """PUT the changed time and elevation, keeping the layer's other metadata.
 
         TODO(#1): the library's FeatureType models the time dimension only,
         and writes it as the whole metadata map (row 83). Measured on 2.28.5:
@@ -1171,7 +1185,7 @@ class LayerTabMixin:
         """
         path = self._resource_path(ws_name, VECTOR, store, values["name"])
         current = self._raw_rest("get", path).json().get("featureType") or {}
-        entries = with_dimensions(metadata_entries(current), values)
+        entries = with_dimensions(metadata_entries(current), values, changed)
         self._raw_rest(
             "put", path, json={"featureType": {"metadata": {"entry": entries}}}
         )
@@ -1225,7 +1239,7 @@ class LayerTabMixin:
             # says nothing about the SQL, and the save landed: keep it.
             status = getattr(getattr(error, "response", None), "status_code", None)
             if status != 500:
-                raise RuntimeError(
+                raise PartlySaved(
                     translate(
                         "LayerTabMixin",
                         "The SQL view was saved, but reading it back failed: {}",
@@ -1394,8 +1408,10 @@ class LayerTabMixin:
             ok_label=translate("LayerTabMixin", "Set styles"),
             validate=lambda values: self._wanted_styles(values, choices),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_layer_styles, ws_name, name, choices, current, others)
+
+    def _submit_layer_styles(self, dlg, ws_name, name, choices, current, others):
+        """Set the styles the form picked, in place of `current` and `others`."""
         values = dlg.get_values()
         style = values.get("style", current)
         try:  # the form checked it already; a caller that skipped it did not
@@ -1423,6 +1439,7 @@ class LayerTabMixin:
         if self._run_action(
             lambda: self._wait_for_save(save),
             translate("LayerTabMixin", "Failed to set the styles of '{}'").format(name),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("LayerTabMixin", "Styles of '{}' saved.").format(name)
@@ -1544,9 +1561,10 @@ class LayerTabMixin:
             parent=self,
             ok_label=translate("LayerTabMixin", "Upload"),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_qgis_style, ws_name, name)
 
+    def _submit_qgis_style(self, dlg, ws_name, name):
+        """Upload the style of the project layer the form picked."""
         values = dlg.get_values()
         # The export reads a live QGIS layer, so it happens here on the GUI
         # thread, before the upload (invariant 9).
@@ -1557,6 +1575,7 @@ class LayerTabMixin:
                 layer.name()
             ),
             in_worker=False,
+            form=dlg,
         )
         if export is None:
             return
@@ -1573,6 +1592,7 @@ class LayerTabMixin:
             translate("LayerTabMixin", "Failed to upload the style of '{}'").format(
                 layer.name()
             ),
+            form=dlg,
         ):
             return
         if not outcome.get("pushed"):
@@ -1632,8 +1652,14 @@ class LayerTabMixin:
                 from geoservercloud.models.layer import Layer
 
                 default = f"{workspace_name}:{style_name}"
-                self._put_layer(
-                    workspace_name, Layer(layer_name, default_style_name=default)
+                self._partly_saved(
+                    lambda: self._put_layer(
+                        workspace_name, Layer(layer_name, default_style_name=default)
+                    ),
+                    translate(
+                        "LayerTabMixin",
+                        "Style '{}' uploaded, but not made the default style of '{}'",
+                    ).format(style_name, layer_name),
                 )
 
         self._wait_for_save(write)
@@ -1886,6 +1912,8 @@ class LayerTabMixin:
         """
         workspace, _, name = qualified_name.rpartition(":")
         base = LayerTabMixin._service_base(base_url, workspace)
+        # A bare "&" ends the name in the source of a WMS or WMTS layer.
+        layers = (qualified_name if qualified_tiles else name).replace("&", "%26")
         username, password = credentials
         if authcfg:
             auth = f"&authcfg={authcfg}"
@@ -1898,7 +1926,7 @@ class LayerTabMixin:
             auth = ""
         if protocol == "WMS":
             return (
-                f"crs={crs}&format=image/png&layers={name}&styles="
+                f"crs={crs}&format=image/png&layers={layers}&styles="
                 f"&url={base}/ows&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
                 "wms",
             )
@@ -1908,7 +1936,7 @@ class LayerTabMixin:
             # crs=EPSG:4326 alongside made QGIS accept the layer and reproject
             # every tile on the fly (measured on 2.28.5 / QGIS 3.44).
             return (
-                f"format={image}&layers={qualified_name if qualified_tiles else name}&styles="
+                f"format={image}&layers={layers}&styles="
                 f"&tileMatrixSet={gridset}"
                 f"&url={base}/gwc/service/wmts?REQUEST=GetCapabilities"
                 f"&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
@@ -2042,21 +2070,60 @@ class LayerTabMixin:
         )
         if layer is None:
             return
+        self._open_preview(qualified, layer)
+
+    def _open_preview(self, qualified, layer):
+        """The window with the map of a layer or a layer group."""
         # The WMS layer reads its extent from the capabilities, in the URI's
         # EPSG:4326, the map's CRS (measured on 2.28.5): the resource GET
         # that fetched latLonBoundingBox for it was a second read of the same.
-        extent = layer.extent() if layer.isValid() else None
-        bbox = (
-            None
-            if extent is None or extent.isEmpty()
-            else (
+        bbox, reason = None, ""
+        if not layer.isValid():
+            try:
+                reason = self._wait_for(lambda: self._map_refusal(qualified))
+            except Exception as error:  # QGIS's own words are left to show
+                self.log(f"No reason from GeoServer for '{qualified}': {error}")
+        elif not layer.extent().isEmpty():
+            extent = layer.extent()
+            bbox = (
                 extent.xMinimum(),
                 extent.yMinimum(),
                 extent.xMaximum(),
                 extent.yMaximum(),
             )
+        LayerPreviewDialog(qualified, layer, bbox, parent=self, reason=reason).show()
+
+    def _map_refusal(self, qualified):
+        """Why GeoServer draws no map of this layer, or "". Runs in a worker.
+
+        QGIS says "Cannot calculate extent" for a disabled layer, a table that is
+        gone and a wrong password of the store alike. The question goes where
+        the preview goes, see _layer_uri: the global service knows no layer of
+        an isolated workspace.
+        TODO(#1): get_map() reads the capabilities first, of every layer.
+        """
+        workspace, _, name = qualified.rpartition(":")
+        endpoints = self.gs.ows_service.ows_endpoints
+        path = endpoints.wms()
+        if workspace:
+            path = endpoints.workspace_wms(quote(workspace, safe=""))
+        answer = self._raw_rest(
+            "get",
+            path,
+            params={
+                "service": "WMS",
+                "version": "1.1.1",
+                "request": "GetMap",
+                "layers": name,
+                "styles": "",
+                "srs": "EPSG:4326",
+                "bbox": "0,0,1,1",
+                "width": 1,
+                "height": 1,
+                "format": "image/png",
+            },
         )
-        LayerPreviewDialog(qualified, layer, bbox, parent=self).show()
+        return ows_exception(answer.text)
 
     def _add_layer_to_qgis(self, row_data):
         """Ask which protocol, then add the layer to the current QGIS project."""

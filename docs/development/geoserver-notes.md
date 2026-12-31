@@ -71,18 +71,16 @@ carries a `TODO(#1)` comment at the call site.
   (no `delete_coverage()` upstream). A cascaded layer goes through the Cascaded
   Stores tab's helpers. All of them are reached on the shared dialog class.
   *Add to QGIS* offers WFS for VECTOR only.
-- **Legend and browser preview** (rows 39–40 of #1): `get_legend_graphic()` is a plain
-  GET through the REST client, stateless, so worker-safe. But it returns the raw
-  `Response`. An OGC exception is **HTTP 200 with an XML body**, so the content type
-  decides, and it runs with the client's 120 s timeout. GetLegendGraphic needs a
-  `LAYER` even for a stored style, and **of the style's kind** (measured on 2.28.5).
-  A raster style drawn with a vector layer is a blank 20x20 image. A vector style
-  drawn with a raster layer is a ServiceException "we need a RasterSymbolizer". So
-  for an SLD with a `RasterSymbolizer`, `tab_styles.py` takes the first coverage of
-  `/rest/workspaces/{ws}/coverages.json`. Otherwise it takes the first feature type
-  of `…/featuretypes.json`: a workspace's resources across its stores, names **bare**,
-  which it qualifies. The library lists them per store only. It tries the style's
-  own workspace first, and explains in the `image` field when there is none. The
+- **Legend and browser preview** (rows 39 and 40 of #1): GetLegendGraphic needs no layer
+  for a stored style. With `strict=false` GeoServer draws it from `style` alone, for
+  vector and raster styles alike. The bytes are the ones it sends with a layer
+  (measured on 2.27.6, 2.28.5 and 3.0.2). `get_legend_graphic()` wants a layer,
+  so `tab_styles.py` asks through `_raw_rest`. It used the first layer of the
+  workspace before: with that layer's database down, every legend was a Java error
+  after 25 s. One case still differs. A style can name a graphic of its own
+  (`legend.onlineResource`), and GeoServer sends that one with a layer only. So the
+  tab reads the file beside the style, and shows an address as text. An OGC exception
+  is **HTTP 200 with an XML body**, so the content type decides. The
   legend lands through `_run_quietly`, in its own task slot, so it neither supersedes
   a load nor turns Refresh into Cancel. It lands into a modal dialog that may already
   be closed, so the landing checks `finished` and `sip.isdeleted` first. The Styles
@@ -105,7 +103,19 @@ carries a `TODO(#1)` comment at the call site.
   the preview to that project's CRS and extent, where identify missed, and a save
   wrote a nameless `<mapcanvas>` into the .qgs. PyQt cannot disconnect a connection
   QGIS made in C++ ("disconnect() failed", measured), so the dialog connects after the
-  canvas and undoes both.
+  canvas and undoes both. When GeoServer refuses a GetMap, the render reports no error
+  and the map is white. QGIS writes the answer into its message log only, with the URL
+  of the request. So the dialog listens there for its own address and layer, because the
+  project can hold a layer of the same name from another server. QGIS 4.2 sends these
+  messages through `messageReceivedWithFormat` instead of `messageReceived`. The URL is
+  decoded in part: a space stays a space, an ampersand is `%26`. When QGIS cannot
+  load a layer, it says "Cannot calculate extent" whatever the reason. It can be a
+  disabled layer, a table that is gone or a wrong password of the store. One GetMap of
+  a single pixel gives GeoServer's words for it. It must go to the service of the
+  workspace, as the preview does (measured on 2.28.5 and 3.0.2). The global one says
+  "Could not find layer" for each layer of an isolated workspace. It also draws a layer
+  when the WMS of its workspace is off. In the source of a WMS or WMTS layer, a bare
+  `&` ends the name, so `_layer_uri` escapes it.
 - **Thread safety:** the REST methods are stateless `requests.*` calls and are safe to
   run through `_fan_out` (the datastore list does this). `self.wms` / `self.wmts` on
   the client are shared state. OWS calls must not be fanned out the same way.
@@ -121,7 +131,15 @@ carries a `TODO(#1)` comment at the call site.
   carry **`dbtype: geopkg`**: that is how GeoServer picks the factory. An empty
   `charset` is omitted, not sent blank, because blank is not "use your default".
   GeoServer fills in `namespace` itself, and the edit merge keeps it, along with
-  everything else the form does not show.
+  everything else the form does not show. **A shapefile store names its table from
+  the path**, without opening the file (measured on 2.28.5 and 3.0.2). With a wrong
+  path, `list=available` is a 200 with that name. `list=available_with_geom` reads the
+  geometry, and is then a 500 "Index 0 out of bounds for length 0". So the check after
+  a save asks a shapefile store for that list. A published table is in neither list.
+  When its file is gone, both lists are an empty 200, and only a GET of its feature
+  type is a 500. So with an empty list the check reads that one. **A GeoPackage that is
+  not there is no error**: GeoServer makes an empty file. With `read_only`, or in a
+  folder that does not exist, the list is a 404 "Could not load datastore".
 - **Editing a store is one partial PUT too** (rows 54 and 55 of #1). Measured on
   2.28.5: a `PUT …/coveragestores/{cs}.json`, `…/wmsstores/{s}.json` or
   `…/wmtsstores/{s}.json` with only the changed fields merges. A coverage store rename
@@ -205,9 +223,21 @@ carries a `TODO(#1)` comment at the call site.
   feature type. Each is a `dimensionInfo` with `enabled`, `attribute`,
   `endAttribute`, `presentation`, `resolution`, `units`, `unitSymbol` and
   `defaultValue`. The presentation is `LIST`, `CONTINUOUS_INTERVAL` or
-  `DISCRETE_INTERVAL`. The default's `strategy` is `MINIMUM`, `MAXIMUM`,
-  `NEAREST` or `FIXED`, with a `referenceValue`. A time resolution is in
-  milliseconds: 86400000 shows as `P1D`. Off, the entry stays with `enabled`
+  `DISCRETE_INTERVAL`. The default's `strategy` is `BUILTIN`, `MINIMUM`,
+  `MAXIMUM`, `NEAREST` or `FIXED`, the last two with a `referenceValue`.
+  `BUILTIN` is what a dimension without a stored default gets: the time nearest
+  to now, or the smallest elevation. **A reference value GeoServer cannot read
+  is answered 200**, and the layer then breaks as for a wrong attribute.
+  `NEAREST` reads a full date and time (`2026-01-01T00:00:00Z`; the fraction and
+  the zone can be left out) or `CURRENT`. `FIXED` also reads a year, a month or a
+  day, `NOW`, `PRESENT` and a range (`2026-01-01/2026-01-05`,
+  `2026-01-01/P4D`), but no time without its `Z`. The last day is `P1D/PRESENT`:
+  `P1D/CURRENT` and `P1D/NOW` break the layer. An elevation is a number, and
+  a fixed one can be a range (`10/40`). `reads_reference()` in
+  `toolbelt/payload.py` holds these rules. A time resolution is in
+  milliseconds: 86400000 shows as `P1D`. GeoServer also stores
+  `DISCRETE_INTERVAL` without a `resolution` (2.28.5 and 3.0.2), so a save
+  writes only the dimension that changed. Off, the entry stays with `enabled`
   false and the capabilities leave it out. A PUT of the feature type without
   `metadata` keeps them. The same replace rule as for a SQL view applies to
   a metadata PUT. **A wrong attribute is answered 200**: the layer's
@@ -507,7 +537,10 @@ carries a `TODO(#1)` comment at the call site.
   the namespace and the workspace. So the plugin sends `{"uri": …, "isolated": …}`
   from the form. A workspace rename keeps the URI. A URI another workspace uses is a
   500 "Namespace with URI … already exists", unless the PUT carries
-  `"isolated": true` (200, the URI shared).
+  `"isolated": true` (200, the URI shared). **A `PUT` for a workspace that is gone
+  changes the server-wide settings** of that service. It answers 200, for all four
+  services and on 3.0.2 too. A GET and a DELETE of the same path are a 404. So a save
+  first asks whether the workspace is still there.
 - **Server-wide settings** (row 60, measured on 2.28.5):
   `…/services/{wms|wfs|wcs|wmts}/settings.json` merges a partial `PUT`, like the
   resources. But `/settings.json` (global), `/settings/contact.json` and
@@ -594,7 +627,9 @@ carries a `TODO(#1)` comment at the call site.
   `kill_all=all` to `/seed/{layer}` stops them and answers GWC's HTML seed page. A
   gridSubset's `zoomStart`/`zoomStop` (published levels, either one alone too),
   `min`/`maxCachedLevel`, and `parameterFilters` of any kind survive an XML `PUT`. A
-  misspelt filter element is a bare 500 naming it.
+  misspelt filter element is a bare 500 naming it. The same `seedRequest` sent again
+  starts its tasks again (3.0.2 too). So a lost answer opens the task list, not the
+  form.
 - **Other style formats, rename and usage** (row 58, measured on 2.28.5): CSS, YSLD
   and MBStyle each need their extension. Without it, GeoServer answers 500 "No such
   style handler". Their bodies read and write at `{style}.css` / `.ysld` /

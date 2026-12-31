@@ -24,7 +24,6 @@ from geoserver_manager.toolbelt.rest import ows_exception, summarise_body
 from geoserver_manager.toolbelt.sld import (
     SLD_1_0,
     apply_sld_to_layer,
-    has_raster_symbolizer,
     icon_package,
     icons_for_qgis,
     layer_to_sld,
@@ -233,13 +232,17 @@ class StyleTabMixin:
             and filename
         ):
             return None
+        return self._style_file_path(workspace_name, filename)
+
+    def _style_file_path(self, workspace_name, filename):
+        """The resource path of a file in the folder of the styles."""
         folder = (
             f"workspaces/{quote(workspace_name, safe='')}/styles"
             if workspace_name
             else "styles"
         )
         base = self.gs.rest_service.rest_endpoints.base_url
-        return f"{base}/resource/{folder}/{quote(filename, safe='')}"
+        return f"{base}/resource/{folder}/{quote(filename)}"
 
     def _sld_of(self, name, workspace_name):
         """A style's SLD, what QGIS reads, its icons as URLs. Runs in a worker.
@@ -464,11 +467,7 @@ class StyleTabMixin:
         ]
 
     def _show_style_info(self, row_data):
-        """Open a style: definition read-only, body editable for SLD/MBStyle.
-
-        A save GeoServer refuses after the form closed opens it again with
-        the name and body as typed: the editor used to close with the text.
-        """
+        """Open a style: definition read-only, body editable for SLD/MBStyle."""
         name, workspace_name = row_data[0], scope(row_data[1])
 
         fetched = self._fetch(
@@ -489,87 +488,77 @@ class StyleTabMixin:
             if editable:
                 self._check_style_body(style_format, values["body"])
 
-        typed = None  # a refusal brings the typed name and body back
-        while True:
-            dlg = ResourceFormDialog(
-                title=translate("StyleTabMixin", "Style '{}'").format(name),
-                description=(
-                    translate(
-                        "StyleTabMixin",
-                        "Edit the definition, then Save to replace it on the server. "
-                        "Every layer that uses the style changes with it.",
-                    )
-                    if editable
-                    else None
-                ),
-                fields=self._style_fields(editable, language_version, style_format),
-                values={
-                    "name": typed["name"] if typed else name,
-                    "workspace": (
-                        global_label() if row_data[1] == GLOBAL else row_data[1]
-                    ),
-                    "format": style_format,
-                    "version": language_version or "-",
-                    "filename": definition.get("filename", ""),
-                    "body": typed["body"] if typed else body,
-                },
-                parent=self,
-                validate=self._form_check(check),
-            )
-            self._load_legend(
-                dlg, name, workspace_name, body if style_format == "sld" else None
-            )
-            if not editable:
-                dlg.hide_save_button()
-            if dlg.exec() != QDialog.DialogCode.Accepted:
-                return
-
-            values = dlg.get_values()
-            new_body, new_name = values["body"], values["name"].strip()
-            if new_body == body.strip() and new_name == name:
-                return
-
-            def save(new_body=new_body, new_name=new_name):
-                if new_name != name:
-                    # Before the body: a taken name used to fail the save after
-                    # the new body was already live on every layer using it.
-                    self._require_safe_name(new_name)
-                    self._refuse_taken_style(new_name, workspace_name)
-                body_changed = new_body != body.strip()
-                try:
-                    if body_changed:
-                        self._save_style_body(
-                            name, workspace_name, style_format, new_body
-                        )
-                    elif new_name != name:
-                        self._rename_style(name, workspace_name, new_name)
-                except Exception:
-                    self._refuse_gone_style(name, workspace_name)
-                    raise
-                if body_changed and new_name != name:
-                    # The new body is live: a failed rename is no refusal.
-                    self._partly_saved(
-                        lambda: self._rename_style(name, workspace_name, new_name),
-                        translate(
-                            "StyleTabMixin", "Style '{}' saved, but not renamed"
-                        ).format(name),
-                    )
-
-            saved = self._run_action(
-                lambda: self._wait_for_save(save),
-                translate("StyleTabMixin", "Failed to save style '{}'").format(name),
-            )
-            if saved:
-                self.show_success_message(
-                    translate("StyleTabMixin", "Style '{}' saved.").format(new_name)
+        dlg = ResourceFormDialog(
+            title=translate("StyleTabMixin", "Style '{}'").format(name),
+            description=(
+                translate(
+                    "StyleTabMixin",
+                    "Edit the definition, then Save to replace it on the server. "
+                    "Every layer that uses the style changes with it.",
                 )
-                # After a body save too: a 1.0 body replaced by a 1.1 one is
-                # recorded as 1.1, and the Version cell kept the old one.
-                self._load_styles()
-                return
-            if saved is None:
-                return  # stopped waiting or partly saved: the tab reloads
-            typed = values  # refused after the form closed: back in, as typed
+                if editable
+                else None
+            ),
+            fields=self._style_fields(editable, language_version, style_format),
+            values={
+                "name": name,
+                "workspace": global_label() if row_data[1] == GLOBAL else row_data[1],
+                "format": style_format,
+                "version": language_version or "-",
+                "filename": definition.get("filename", ""),
+                "body": body,
+            },
+            parent=self,
+            validate=self._form_check(check),
+        )
+        own = (definition.get("legend") or {}).get("onlineResource")
+        self._load_legend(dlg, name, workspace_name, own)
+        if not editable:
+            dlg.hide_save_button()
+        dlg.run(self._submit_style, name, workspace_name, style_format, body)
+
+    def _submit_style(self, dlg, name, workspace_name, style_format, body):
+        """Save the edit form of the style that had this name and body."""
+        values = dlg.get_values()
+        new_body, new_name = values["body"], values["name"].strip()
+        if new_body == body.strip() and new_name == name:
+            return
+
+        def save():
+            if new_name != name:
+                # Before the body: a taken name used to fail the save after
+                # the new body was already live on every layer using it.
+                self._require_safe_name(new_name)
+                self._refuse_taken_style(new_name, workspace_name)
+            body_changed = new_body != body.strip()
+            try:
+                if body_changed:
+                    self._save_style_body(name, workspace_name, style_format, new_body)
+                elif new_name != name:
+                    self._rename_style(name, workspace_name, new_name)
+            except Exception:
+                self._refuse_gone_style(name, workspace_name)
+                raise
+            if body_changed and new_name != name:
+                # The new body is live: a failed rename is no refusal.
+                self._partly_saved(
+                    lambda: self._rename_style(name, workspace_name, new_name),
+                    translate(
+                        "StyleTabMixin", "Style '{}' saved, but not renamed"
+                    ).format(name),
+                )
+
+        if self._run_action(
+            lambda: self._wait_for_save(save),
+            translate("StyleTabMixin", "Failed to save style '{}'").format(name),
+            form=dlg,
+        ):
+            self.show_success_message(
+                translate("StyleTabMixin", "Style '{}' saved.").format(new_name)
+            )
+            # After a body save too: a 1.0 body replaced by a 1.1 one is
+            # recorded as 1.1, and the Version cell kept the old one.
+            self._load_styles()
 
     def _rename_style(self, name, workspace_name, new_name):
         """Rename a style in place. Layers and groups keep using it.
@@ -620,49 +609,30 @@ class StyleTabMixin:
 
     # -- Legend ----------------------------------------------------------------
 
-    def _legend_layer(self, workspace_name, raster=False):
-        """A layer of the style's kind to draw the legend with, or None.
+    def _legend_png(self, name, workspace_name, own=None):
+        """The legend of the style, as PNG bytes.
 
-        GetLegendGraphic needs a LAYER even for a stored style, and its kind
-        matters (measured on 2.28.5): a raster style drawn with a vector layer
-        is a blank 20x20 image, a vector style drawn with a raster layer an
-        exception. So a coverage for a raster style, else a feature type, from
-        the style's own workspace first, then from the others.
-        TODO(#1): the library lists coverages and feature types per store
-        only, so this GETs a workspace's collection across its stores.
+        With strict=false GeoServer draws it from the style alone. With a
+        layer, one dead database broke every legend. But it gives the graphic
+        a style has of `own` only with a layer, so that one is read here. An OGC
+        exception is HTTP 200 with an XML body.
+        TODO(#1): get_legend_graphic() wants a layer and takes no strict.
         """
-        base = self.gs.rest_service.rest_endpoints.base_url
-        collection, list_key, item_key = (
-            ("coverages", "coverages", "coverage")
-            if raster
-            else ("featuretypes", "featureTypes", "featureType")
+        if own:
+            path = self._style_file_path(workspace_name, own)
+            return self._raw_rest("get", path).content
+        response = self._raw_rest(
+            "get",
+            self.gs.ows_service.ows_endpoints.wms(),
+            params={
+                "service": "WMS",
+                "version": "1.3.0",
+                "request": "GetLegendGraphic",
+                "format": "image/png",
+                "strict": "false",
+                "style": f"{workspace_name}:{name}" if workspace_name else name,
+            },
         )
-
-        def workspaces():
-            if workspace_name:
-                yield workspace_name
-            yield from (
-                ws for ws in self._get_workspace_names() if ws != workspace_name
-            )
-
-        for ws in workspaces():
-            path = f"{base}/workspaces/{quote(ws, safe='')}/{collection}.json"
-            payload = self._raw_rest("get", path).json()
-            # A layer is named as its resource, bare within the workspace.
-            for entry in self._unwrap(payload, list_key, item_key):
-                return f"{ws}:{self._name_of(entry)}"
-        return None
-
-    def _legend_png(self, layer, name, workspace_name):
-        """The legend GeoServer renders for the style, as PNG bytes.
-
-        TODO(#1): get_legend_graphic() is a plain GET through the REST client
-        (stateless, so fine in a worker), but it hands back the raw Response, an
-        OGC exception is HTTP 200 with an XML body, and it runs with the
-        client's 120 s timeout.
-        """
-        style = f"{workspace_name}:{name}" if workspace_name else name
-        response = self.gs.get_legend_graphic(layer, style=style)
         if not response.headers.get("Content-Type", "").startswith("image/"):
             raise RuntimeError(self._legend_failure(response.text))
         return response.content
@@ -676,41 +646,30 @@ class StyleTabMixin:
             or translate("StyleTabMixin", "GeoServer returned no image")
         )
 
-    def _load_legend(self, dlg, name, workspace_name, sld=None):
+    def _load_legend(self, dlg, name, workspace_name, own=None):
         """Fetch the legend into the dialog's image field, off the GUI thread.
 
         The dialog is modal and may be closed, even gone, before the picture
         lands, so the landing looks before it paints. Failures land in the
         field too: a banner would sit behind the modal.
 
-        :param sld: the style's SLD when the dialog holds it; else its SLD
-            rendition is read, to tell a raster style from a vector one.
+        :param own: the graphic the style names as its legend, a file beside
+            it or an address.
         """
         closed = []
-        dlg.finished.connect(lambda _result: closed.append(True))
+        # Not on Save: a refused form opens again, and still wants its legend.
+        dlg.rejected.connect(lambda: closed.append(True))
         # GeoServer's words as they are: a "<b>" in a style name is no markup.
         dlg.get_widget("legend").setTextFormat(Qt.TextFormat.PlainText)
 
         def work(task):
             try:
-                body = self._sld_of(name, workspace_name) if sld is None else sld
-                raster = has_raster_symbolizer(body)
-                layer = self._legend_layer(workspace_name, raster)
-                if layer is None:
-                    return None, (
-                        translate(
-                            "StyleTabMixin",
-                            "No raster layer to draw this raster style's legend "
-                            "with. GetLegendGraphic needs one.",
-                        )
-                        if raster
-                        else translate(
-                            "StyleTabMixin",
-                            "No vector layer to draw the legend with. "
-                            "GetLegendGraphic needs one.",
-                        )
-                    )
-                return self._legend_png(layer, name, workspace_name), None
+                if "://" in (own or ""):
+                    # Not fetched: it is another server's, perhaps.
+                    return None, translate(
+                        "StyleTabMixin", "The legend of this style is the image {}"
+                    ).format(own)
+                return self._legend_png(name, workspace_name, own), None
             except Exception as e:
                 return None, translate("StyleTabMixin", "No legend: {}").format(
                     self._error_text(e)
@@ -828,12 +787,8 @@ class StyleTabMixin:
         dlg.set_field_visible("file", source == _SOURCE_FILE)
         dlg.set_field_visible("qgis_layer", source == _SOURCE_QGIS)
 
-    def _add_style(self, typed=None):
-        """Upload a style from pasted SLD, a file, or a QGIS layer.
-
-        :param typed: the form's values GeoServer refused after it closed:
-            the form opens again with them.
-        """
+    def _add_style(self):
+        """Upload a style from pasted SLD, a file, or a QGIS layer."""
         workspace_names = self._fetch(
             self._get_workspace_names,
             translate("StyleTabMixin", "Failed to load the workspaces"),
@@ -848,7 +803,6 @@ class StyleTabMixin:
                 "the symbology of a layer in this QGIS project.",
             ),
             fields=self._upload_fields(workspace_names),
-            values=typed,
             parent=self,
             ok_label=translate("StyleTabMixin", "Upload"),
             validate=self._form_check(self._check_new_style),
@@ -875,11 +829,10 @@ class StyleTabMixin:
         dlg.on_value_changed(
             "source", lambda source: self._on_style_source_changed(dlg, source)
         )
-        if typed is not None:
-            self._on_style_source_changed(dlg, typed["source"])
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_style)
 
+    def _submit_new_style(self, dlg):
+        """Upload the style of the Add form."""
         values = dlg.get_values()
         failure = translate("StyleTabMixin", "Failed to upload style '{}'").format(
             values["name"]
@@ -893,16 +846,17 @@ class StyleTabMixin:
                 lambda: (layer_to_sld(layer), lost_in_sld(layer)),
                 failure,
                 in_worker=False,
+                form=dlg,
             )
             if export is None:
                 return
             sld, lost = export
             values = dict(values, source=_SOURCE_PASTE, format="sld", sld=sld)
-        uploaded = self._run_action(
+        if self._run_action(
             lambda: self._wait_for_save(lambda: self._create_style_from_values(values)),
             failure,
-        )
-        if uploaded:
+            form=dlg,
+        ):
             self.show_success_message(
                 translate("StyleTabMixin", "Style '{}' uploaded.").format(
                     values["name"]
@@ -911,10 +865,6 @@ class StyleTabMixin:
             if lost:
                 self.show_warning_message(lost)
             self._load_styles()
-        elif uploaded is False:
-            # Refused after the form closed: back in the form, as typed (a
-            # QGIS layer's export too, as the SLD it became).
-            self._add_style(typed=values)
 
     @staticmethod
     def _check_style_body(style_format, text):
@@ -1234,8 +1184,10 @@ class StyleTabMixin:
                 "files", bool(files) and scope(value) != workspace_name
             ),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_style_copy, name, workspace_name, stored)
+
+    def _submit_style_copy(self, dlg, name, workspace_name, stored):
+        """Create the copy the form names; `stored` is the original."""
         values = dlg.get_values()
         target, target_ws = values["name"].strip(), scope(values["workspace"])
         if self._run_action(
@@ -1245,6 +1197,7 @@ class StyleTabMixin:
                 )
             ),
             translate("StyleTabMixin", "Failed to copy style '{}'").format(name),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("StyleTabMixin", "Style '{}' copied to '{}'.").format(

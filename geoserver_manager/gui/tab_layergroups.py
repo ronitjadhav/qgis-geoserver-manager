@@ -17,9 +17,7 @@ from qgis.core import (
     QgsRectangle,
 )
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QDialog
 
-from geoserver_manager.gui.dlg_preview import LayerPreviewDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL, PENDING, global_label, scope
 from geoserver_manager.toolbelt.payload import bbox_text, text_of, unwrap
@@ -318,9 +316,19 @@ class LayerGroupTabMixin:
             # GeoServer refuses every way of clearing the root layer (measured
             # on 2.28.5), so an Earth Observation group cannot change mode.
             dlg.get_widget("mode").setEnabled(False)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(
+            self._submit_layer_group,
+            name,
+            workspace_name,
+            before,
+            layer_names,
+            group_names,
+        )
 
+    def _submit_layer_group(
+        self, dlg, name, workspace_name, before, layer_names, group_names
+    ):
+        """Save the edit form; `before` is what the server had."""
         after = dlg.get_values()
         # Read here: the save runs in a worker, and the project is the GUI's.
         context = QgsProject.instance().transformContext()
@@ -343,6 +351,7 @@ class LayerGroupTabMixin:
                 translate(
                     "LayerGroupTabMixin", "Failed to update layer group '{}'"
                 ).format(name),
+                form=dlg,
             )
             and saved[0]
         ):
@@ -896,9 +905,10 @@ class LayerGroupTabMixin:
 
         dlg.on_value_changed("workspace", offer)
         self._wire_group_form(dlg)
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_layer_group, layer_names, group_names)
 
+    def _submit_new_layer_group(self, dlg, layer_names, group_names):
+        """Create the layer group of the Add form."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(
@@ -909,6 +919,7 @@ class LayerGroupTabMixin:
             translate("LayerGroupTabMixin", "Failed to create layer group '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("LayerGroupTabMixin", "Layer group '{}' created.").format(
@@ -1081,18 +1092,7 @@ class LayerGroupTabMixin:
         )
         if layer is None:
             return
-        extent = layer.extent() if layer.isValid() else None
-        bbox = (
-            None
-            if extent is None or extent.isEmpty()
-            else (
-                extent.xMinimum(),
-                extent.yMinimum(),
-                extent.xMaximum(),
-                extent.yMaximum(),
-            )
-        )
-        LayerPreviewDialog(qualified, layer, bbox, parent=self).show()
+        self._open_preview(qualified, layer)
 
     def _preview_group_in_browser(self, row_data):
         """Open GeoServer's own preview of the group, on its bounds.

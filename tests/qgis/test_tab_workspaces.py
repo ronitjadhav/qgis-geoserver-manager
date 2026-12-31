@@ -21,7 +21,7 @@ from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL
 from geoserver_manager.gui.tab_workspaces import WorkspaceTabMixin
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import SyncDialog, answer_next_box
+from tests.qgis.sync_dialog import SyncDialog, answer_next_box, refusal
 
 start_app()
 
@@ -546,7 +546,7 @@ class TestNamespaceAndOtherServices(unittest.TestCase):
         self.assertNotIn("/rest/services/wms/settings.json", gets)
         self.assertNotIn("/rest/services/wfs/settings.json", gets)
 
-    def save(self, workspace_name, had, **changes):
+    def save(self, workspace_name, had, before=None, **changes):
         values = {"name": workspace_name, "isolated": False, "set_default": False}
         values.update({"uri": "http://ne.org", "wms_own": False})
         for service in tab_workspaces.OTHER_SERVICES:
@@ -562,7 +562,7 @@ class TestNamespaceAndOtherServices(unittest.TestCase):
         values["wfs_max_features"] = 0
         values.update(changes)
         return self.dlg._save_workspace_and_wms(
-            values, workspace_name, False, had, "http://ne.org"
+            values, workspace_name, False, had, "http://ne.org", before
         )
 
     def test_ticking_own_puts_them_and_unticking_deletes_them(self):
@@ -618,6 +618,15 @@ class TestNamespaceAndOtherServices(unittest.TestCase):
                 "ne", {}, uri="http://example.org/ne", wcs_own=True, wcs_title="C"
             )
         self.assertIn("catalog reload", str(ctx.exception))
+
+    def test_a_refused_uri_says_saved_only_when_something_was(self):
+        """It said "saved, but its namespace was not" with nothing written."""
+        self.dlg._put_namespace_uri = boom
+        before, uri = {"name": "ne", "isolated": False}, "http://my city/x"
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            self.save("ne", {}, before, uri=uri)
+        with self.assertRaisesRegex(PartlySaved, "'ne' saved, but its namespace"):
+            self.save("ne", {}, before, uri=uri, isolated=True)
 
     def test_an_isolated_workspace_stays_isolated_when_its_uri_changes(self):
         # A URI PUT without `isolated` un-isolated it, and refused a shared URI.
@@ -683,6 +692,19 @@ class TestNamespaceAndOtherServices(unittest.TestCase):
         self.assertIn("could not be made the default", str(caught.exception))
         self.assertIn("service settings were not", str(caught.exception))
 
+    def test_a_save_that_changed_nothing_is_no_partial_one(self):
+        # A refused default counted as saved.
+        def refuse(*args, **kwargs):
+            raise RuntimeError("HTTP 403: forbidden")
+
+        self.dlg._set_default_workspace = refuse
+        self.dlg._apply_wms_settings = refuse
+        values = {"name": "ne", "isolated": False, "set_default": True, "uri": "u"}
+        with self.assertRaises(RuntimeError):
+            self.dlg._save_workspace_and_wms(
+                values, "ne", False, {}, "u", dict(values, set_default=False)
+            )
+
 
 class TestEditSendsOnlyWhatChanged(unittest.TestCase):
     """Measured on 2.28.5: a Save re-PUT every service
@@ -692,10 +714,11 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
     def setUp(self):
         self.dlg = SyncDialog()
         self.gs = self.dlg.gs = FakeGS()
-        self.warnings, self.successes = [], []
-        self.dlg.show_warning_message = self.warnings.append
+        self.refusals, self.successes = [], []
         self.dlg.show_success_message = self.successes.append
-        self.dlg.show_error_message = lambda text: self.fail(f"unexpected: {text}")
+        self.dlg.show_warning_message = self.dlg.show_error_message = lambda text: (
+            self.fail(f"unexpected: {text}")
+        )
 
     def save(self, edit, meanwhile=lambda gs: None):
         """Open 'ne' (its own WMS and WFS settings), edit, let another client
@@ -704,6 +727,9 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
 
         class Editing(ResourceFormDialog):
             def exec(inner):
+                if refusal(inner):  # back after the save: give up
+                    self.refusals.append(refusal(inner))
+                    return QDialog.DialogCode.Rejected
                 edit(inner)
                 meanwhile(gs)
                 return QDialog.DialogCode.Accepted
@@ -750,8 +776,10 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
         )
         self.assertEqual(puts, [])
         self.assertEqual(self.successes, [])
-        (warning,) = self.warnings
-        self.assertIn("own WMS settings were removed since the form opened", warning)
+        # Nothing was saved, so it does not say "Workspace 'ne' saved, but".
+        (said,) = self.refusals
+        self.assertIn("Failed to update workspace 'ne'", said)
+        self.assertIn("own WMS settings were removed since the form opened", said)
 
     def test_an_edit_without_a_rename_is_one_put_not_a_post_that_409s(self):
         self.dlg._save_workspace(
@@ -761,6 +789,29 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
         self.assertEqual(verbs, ["PUT"])
         self.assertEqual(self.gs.calls[0][1], "/rest/workspaces/topp.json")
         self.assertIs(self.gs.calls[0][2]["json"]["workspace"]["isolated"], True)
+
+    def test_a_workspace_deleted_meanwhile_is_refused_before_any_put(self):
+        """GeoServer answers 200 and writes its settings into the server-wide
+        ones (measured on 2.28.5 and 3.0.2)."""
+        seen = []
+
+        class Editing(ResourceFormDialog):
+            def exec(inner):
+                if seen:  # opened again
+                    return QDialog.DialogCode.Rejected
+                inner.get_widget("wms_title").setText("Maps")
+                self.gs.get_workspace = lambda name: ("No such workspace", 404)
+                inner._on_accept()
+                seen.append((inner.result(), inner._validation_label.text()))
+                return QDialog.DialogCode.Accepted  # the save checks it again
+
+        self.dlg.show_error_message = lambda text: None
+        with patch.object(tab_workspaces, "ResourceFormDialog", Editing):
+            self.dlg._show_workspace_info(["ne"])
+        ((closed, said),) = seen
+        self.assertFalse(closed)
+        self.assertIn("'ne' is no longer on the server", said)
+        self.assertEqual([call for call in self.gs.calls if call[0] == "PUT"], [])
 
 
 class TestDeleteWording(unittest.TestCase):

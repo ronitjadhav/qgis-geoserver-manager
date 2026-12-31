@@ -24,6 +24,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** A gridset that **Add a Gridset** made for a CRS with the north
   first, such as EPSG:3035 or EPSG:31467, stayed empty in QGIS. Delete such a
   gridset and add it again. Until then, **Add to QGIS** takes another one.
+- **Fixed.** A preview that stays white says why. GeoServer's reason, such as a
+  style that uses an attribute the layer does not have, was in QGIS's log only.
+  A layer that did not load gave the same words for each reason.
+- **Fixed.** The legend of a style no longer depends on a layer. When the first
+  layer of the workspace had a database that did not answer, each legend took
+  25 seconds and ended in a Java error.
+- **Fixed.** **Preview** and **Add to QGIS** load a layer with an `&` in its name.
 - **Fixed.** **Publish a Layer** kept the name of the first project layer when
   you picked another one. With **Replace**, the picked layer then overwrote
   the first one. The name now follows the picked layer, until you type your
@@ -69,6 +76,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   (HTTP 413) says who can raise the limit.
 - **Fixed.** Accents in a message from GeoServer are readable. *Forêt* was
   *ForÃªt*.
+- **Fixed.** A time or elevation reference value that GeoServer cannot read was
+  saved, and the layer then left the capabilities. The form now refuses such a
+  value, and says how to write it.
+- **Fixed.** The **Time** and **Elevation** tabs show GeoServer's own default
+  when the layer has no other. They showed the smallest value, and the next
+  save stored it. The map then went from the newest day to the oldest.
+- **Fixed.** A save of a workspace that was deleted while its form was open
+  changed the service settings of the whole server. The form now refuses it.
+- **Fixed.** A workspace edit that GeoServer refuses says "saved" only when a
+  part of it was.
+- **Fixed.** A shapefile datastore with a wrong path says so when you save it.
+  **Reset** says so too, for each store that GeoServer cannot open.
+- **Fixed.** When GeoServer cannot open a datastore, **Publish a Layer** says
+  why its list of tables is empty.
 - **Changed.** A list that loads again, after a save, an upload or a
   **Refresh**, keeps your search, your page and the row you selected. It went
   back to the first page, and most often lost the search.
@@ -125,6 +146,17 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Changed.** **Upload a Style** suggests the name of the file or the layer.
 - **Changed.** A form that adds a store or publishes a layer starts in the
   workspace of the last form you saved.
+- **Fixed.** Most forms lost what was typed when GeoServer refused the save, or
+  when the connection was cut. Examples are a new datastore with its password,
+  a layer group and the server's settings. The form now opens again as it was
+  left, with the reason in it. Only a failed upload still reports in the
+  message bar.
+- **Fixed.** A layer or a raster published from QGIS while another upload runs
+  keeps its form, and says so there.
+- **Fixed.** When the answer to the **Start** of a tile cache task is lost, the
+  task list opens and shows if the task runs. A second **Start** ran it twice.
+- **Fixed.** When GeoServer takes a style but does not make it the default of
+  the layer, the message says so. It said that the upload had failed.
 - **Fixed.** Every save of a SQL view's layer wrote its query again when the
   query had Windows line ends, as GeoServer's web interface stores it. That
   removed a change that someone else made to the query in between.

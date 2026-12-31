@@ -164,7 +164,7 @@ def relief_layer(west, folder):
 
 
 class Forms:
-    """What the forms showed when they opened, and why one refused its Save."""
+    """What the forms showed when they opened, and why a Save was refused."""
 
     def __init__(self):
         self.shown = []
@@ -177,7 +177,8 @@ def answering(*answers, refused=None):
 
     An answer is a dict of values, a function of the form that returns one, or
     None to close the form without saving (a viewer). `refused` is the text
-    the form must refuse its Save with; any refusal is a failure otherwise.
+    the form must refuse its Save with, or open again with once GeoServer
+    refused it; any refusal is a failure otherwise.
     """
     queue = list(answers)
     forms = Forms()
@@ -185,8 +186,12 @@ def answering(*answers, refused=None):
     class Answering(dlg_resource_form.ResourceFormDialog):
         def exec(inner):
             forms.shown.append(inner.get_values())
+            if not inner._validation_label.isHidden():  # back after its save
+                forms.refused.append(inner._validation_label.text())
             if not queue:
-                raise AssertionError(f"an unexpected form: {inner.windowTitle()}")
+                raise AssertionError(
+                    f"an unexpected form: {inner.windowTitle()} {forms.refused}"
+                )
             answer = queue.pop(0)
             if answer is None:
                 return QDialog.DialogCode.Rejected
@@ -372,6 +377,30 @@ class TestLiveGeoServer(unittest.TestCase):
         wms = self.get(f"services/wms/workspaces/{WS}/settings.json")["wms"]
         self.assertEqual(wms["title"], "Live WMS")
 
+    def test_12_a_workspace_deleted_meanwhile_is_refused_in_the_form(self):
+        # GeoServer answers 200 to a missing workspace's service settings, and
+        # writes them into the server-wide ones (2.28.5 and 3.0.2).
+        name, path = f"{WS}_gone_{RUN}", "services/wms/settings.json"
+        before = self.get(path)
+
+        def put_back():
+            self.rest("delete", f"workspaces/{name}", accept=404)
+            if self.get(path) != before:
+                self.rest("put", path, json=before)
+
+        self.addCleanup(put_back)
+        self.rest("post", "workspaces.json", json={"workspace": {"name": name}})
+        row = self.row("Workspaces", name, workspace=None)
+
+        def deleted_meanwhile(form):
+            self.rest("delete", f"workspaces/{name}")
+            return {"wms_own": True, "wms_title": "Live, gone"}
+
+        with answering(deleted_meanwhile, refused="no longer on the server"):
+            self.dlg._show_workspace_info(row)
+        self.assertEqual(self.said(), [])
+        self.assertEqual(self.get(path), before)
+
     # -- Datastores ----------------------------------------------------------
 
     def test_20_add_a_directory_store(self):
@@ -431,6 +460,25 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_23_reset_the_directory_store(self):
         self.dlg._reset_datastore(self.row("Datastores", "shapes"))
         self.assertEqual(self.said(), ["'shapes' reset: GeoServer re-reads it."])
+
+    def test_24_a_shapefile_that_is_not_there_is_said(self):
+        # GeoServer names its table from the path, without opening the file.
+        with answering(
+            {
+                "type": "Shapefile",
+                "workspace": WS,
+                "name": "no_file",
+                "file_url": "file:data/nope/no_file.shp",
+            }
+        ):
+            self.dlg._add_datastore()
+        created = list(self.banners)
+        self.banners.clear()
+        self.dlg._reset_datastore(self.row("Datastores", "no_file"))
+        for banners in (created, self.banners):
+            self.assertEqual([level for level, _text in banners], ["ok", "warning"])
+            self.assertIn(f"GeoServer cannot read '{WS}:no_file'", banners[1][1])
+        self.rest("delete", f"workspaces/{WS}/datastores/no_file")
 
     # -- Layers --------------------------------------------------------------
 
@@ -524,11 +572,12 @@ class TestLiveGeoServer(unittest.TestCase):
             "</ogc:PropertyIsEqualTo></ogc:Filter>",
         )
         with answering(
-            {"name": "live_refused", "workspace": WS, "sld": sld}, None
+            {"name": "live_refused", "workspace": WS, "sld": sld},
+            None,
+            refused="live_refused",
         ) as forms:
             self.dlg._add_style()
-        (error,) = [text for level, text in self.banners if level == "error"]
-        self.assertIn("live_refused", error)
+        self.assertEqual(self.said(), [])
         self.assertEqual(forms.shown[1]["sld"], sld.strip())
         self.assertEqual(forms.shown[1]["name"], "live_refused")
         self.assertTrue(self.gone(f"workspaces/{WS}/styles/live_refused.json"))
@@ -859,13 +908,22 @@ class TestLiveGeoServer(unittest.TestCase):
     def test_39b_a_sql_geoserver_cannot_run_is_put_back(self):
         # The refusal brings the form back with the typed query; the user
         # gives up (the second answer).
-        with answering({"sql": "SELECT nope FROM nowhere"}, None) as forms:
+        with answering(
+            {"sql": "SELECT nope FROM nowhere"}, None, refused="previous one"
+        ) as forms:
             self.dlg._show_layer_info(self.row("Layers", "live_view"))
-        (error,) = [text for level, text in self.banners if level == "error"]
-        self.assertIn("previous one", error)
+        self.assertEqual(self.said(), [])
         self.assertEqual(forms.shown[1]["sql"], "SELECT nope FROM nowhere")
         # The layer still reads, with the SQL it had.
         self.assertIn("extra", self.features()[0]["properties"])
+
+    def capabilities(self):
+        return requests.get(
+            f"{URL}/{WS}/wms",
+            params={"service": "WMS", "version": "1.3.0", "request": "GetCapabilities"},
+            auth=AUTH,
+            timeout=60,
+        ).text
 
     def test_39c_serve_time_and_elevation(self):
         with answering(
@@ -881,12 +939,7 @@ class TestLiveGeoServer(unittest.TestCase):
         ):
             self.dlg._show_layer_info(self.row("Layers", "live_view"))
         self.assertEqual(self.said(), ["Layer 'live_view' saved."])
-        capabilities = requests.get(
-            f"{URL}/{WS}/wms",
-            params={"service": "WMS", "version": "1.3.0", "request": "GetCapabilities"},
-            auth=AUTH,
-            timeout=60,
-        ).text
+        capabilities = self.capabilities()
         self.assertIn('<Dimension name="time" default="2026-01-06', capabilities)
         self.assertIn(">100.0/500.0/100.0</Dimension>", capabilities)
         # The SQL view is still there, beside the dimensions.
@@ -894,6 +947,29 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(
             keys, ["JDBC_VIRTUAL_TABLE", "cachingEnabled", "elevation", "time"]
         )
+
+    def test_39d_a_reference_geoserver_cannot_read_is_refused_in_the_form(self):
+        # GeoServer stores it with a 200, and the layer then leaves the
+        # capabilities.
+        for answer, refused in (
+            (
+                {"time_default": "NEAREST", "time_reference": "2026-01-03"},
+                "cannot read the reference value '2026-01-03'",
+            ),
+            (
+                {"time_default": "NEAREST", "time_reference": "2026-01-03T00:00:00Z"},
+                None,
+            ),
+            ({"time_default": "BUILTIN"}, None),
+        ):
+            with self.subTest(answer=answer):
+                self.banners.clear()
+                with answering(answer, refused=refused):
+                    self.dlg._show_layer_info(self.row("Layers", "live_view"))
+                self.assertEqual(
+                    self.said(), [] if refused else ["Layer 'live_view' saved."]
+                )
+                self.assertIn('<Dimension name="time"', self.capabilities())
 
     # -- Layer groups --------------------------------------------------------
 
@@ -951,6 +1027,29 @@ class TestLiveGeoServer(unittest.TestCase):
         xml = self.gwc_xml()
         self.assertIn("<expireCache>60</expireCache>", xml)
         self.assertIn("<int>2</int>", xml)  # metaWidthHeight
+
+    def test_50b_a_refused_cache_edit_is_corrected_in_its_form(self):
+        # GeoWebCache answers an unfinished regular expression with a 500
+        # (2.28.5). The rest of the form is not typed again.
+        broken = (
+            "<regexParameterFilter><key>CQL_FILTER</key><defaultValue/>"
+            "<regex>name = '[a-z</regex></regexParameterFilter>"
+        )
+        with answering(
+            lambda form: {
+                "filters": form.get_values()["filters"] + broken,
+                "expire_cache": 90,
+            },
+            lambda form: {
+                "filters": form.get_values()["filters"].replace("[a-z", "[a-z]+'")
+            },
+            refused="HTTP 500",  # GeoServer Cloud 2.28.6 gives no reason with it
+        ):
+            self.dlg._show_gwc_layer_info(self.row("Tile Cache", LAYER))
+        self.assertEqual(len(self.said()), 1)
+        xml = self.gwc_xml()
+        self.assertIn("[a-z]+", xml)
+        self.assertIn("<expireCache>90</expireCache>", xml)
 
     def test_51_seed_the_layer(self):
         with answering(

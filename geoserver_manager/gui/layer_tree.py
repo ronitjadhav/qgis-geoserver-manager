@@ -30,7 +30,7 @@ from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.icons import icon
 from geoserver_manager.toolbelt.log_handler import PlgLogger
 from geoserver_manager.toolbelt.qgis_export import geoserver_name
-from geoserver_manager.toolbelt.rest import Abandoned
+from geoserver_manager.toolbelt.rest import Abandoned, PartlySaved
 from geoserver_manager.toolbelt.sld import (
     apply_sld_to_layer,
     layer_to_sld,
@@ -337,8 +337,12 @@ class LayerTreeMenu:
             parent=self.iface.mainWindow(),
             ok_label=translate("LayerTreeMenu", "Upload"),
         )
-        if form.exec() != QDialog.DialogCode.Accepted:
-            return None
+        form.run(self._submit_style_push, dlg, layer, target)
+        return None
+
+    def _submit_style_push(self, form, dlg, layer, target):
+        """Upload the layer's style under the name in the form."""
+        workspace, name = target.split(":", 1)
         values = form.get_values()
 
         # The export reads a live QGIS layer: GUI thread, before any request.
@@ -348,6 +352,7 @@ class LayerTreeMenu:
             translate("LayerTreeMenu", "Could not export the symbology of '{}'").format(
                 layer.name()
             ),
+            form=form,
         )
         if not ok:
             return None
@@ -361,6 +366,7 @@ class LayerTreeMenu:
             translate("LayerTreeMenu", "Failed to upload the style of '{}'").format(
                 layer.name()
             ),
+            form=form,
         )
         if ok and not pushed:
             # The style exists and the user chose to keep it (the dialog asked).
@@ -520,9 +526,9 @@ class LayerTreeMenu:
         box with Cancel, so a dead server cannot freeze QGIS."""
         return self._run(dlg, lambda: dlg._wait_for(fn), failure_message)
 
-    def _run(self, dlg, fn, failure_message):
+    def _run(self, dlg, fn, failure_message, form=None):
         """fn() under a wait cursor. (True, result), or (False, None) once the
-        failure is in the message bar and the QGIS log.
+        failure is in the message bar, or in the `form`, and in the QGIS log.
 
         Not the dialog's _run_action: its banners live in a window that may be
         hidden behind QGIS right now.
@@ -541,10 +547,19 @@ class LayerTreeMenu:
                     ),
                     Qgis.MessageLevel.Warning,
                 )
+            elif form is not None:  # nothing was sent: back to the form
+                form.refuse(failure_message)
+            return False, None
+        except PartlySaved as partly:
+            self._say(str(partly), Qgis.MessageLevel.Warning)
+            self.log(str(partly), log_level=Qgis.MessageLevel.Warning)
             return False, None
         except Exception as error:  # noqa: BLE001 (anything, reported as text)
-            detail = dlg._error_text(error)
-            self._say(f"{failure_message}: {detail}", Qgis.MessageLevel.Critical)
+            text = f"{failure_message}: {dlg._error_text(error)}"
+            if form is None:
+                self._say(text, Qgis.MessageLevel.Critical)
+            else:
+                form.refuse(text)
             self.log(
                 f"{failure_message}: {dlg._logged_error(error)}",
                 log_level=Qgis.MessageLevel.Critical,

@@ -26,7 +26,7 @@ from geoserver_manager.gui.tab_datastores import (
     DatastoreTabMixin,
 )
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.sync_dialog import SyncDialog, refusal
 
 start_app()
 
@@ -566,6 +566,9 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
 
         class Editing(ResourceFormDialog):
             def exec(inner):
+                if refusal(inner):  # back after the save: give up
+                    self.errors.append(refusal(inner))
+                    return QDialog.DialogCode.Rejected
                 meanwhile(gs)
                 for key, text in typed.items():
                     inner.get_widget(key).setText(text)
@@ -969,23 +972,58 @@ class TestStoreReachAndReset(unittest.TestCase):
         warnings = []
         dlg.show_warning_message = warnings.append
 
-        def unreachable(ws, name):
-            raise RuntimeError("HTTP 500: Connection refused to host postgis2")
+        def unreachable(ws, name, listing):
+            raise RuntimeError("HTTP 500: Connection refused to host postgis2.")
 
         dlg._available_tables = unreachable
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
-        self.assertIn("'topp:pg' was saved, but GeoServer cannot read it", warnings[0])
-        self.assertIn("Connection refused", warnings[0])
+        self.assertIn("GeoServer cannot read 'topp:pg' (HTTP 500:", warnings[0])
+        self.assertIn("postgis2). Check", warnings[0])
 
     def test_a_store_that_answers_says_nothing_more(self):
         dlg = SyncDialog()
         warnings = []
         dlg.show_warning_message = warnings.append
-        dlg._available_tables = lambda ws, name: ["roads"]
+        dlg._available_tables = lambda ws, name, listing: ["roads"]
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
         self.assertEqual(warnings, [])
 
-    def test_reset_posts_to_the_datastores_reset_path(self):
+    def test_a_shapefile_is_checked_by_the_list_that_opens_it(self):
+        """GeoServer names a shapefile's table from its path: with a wrong
+        path, `list=available` answers 200 (measured on 2.28.5 and 3.0.2)."""
+        dlg = SyncDialog()
+        asked = []
+        dlg._available_tables = lambda ws, name, listing: (
+            asked.append(listing) or ["roads"]
+        )
+        for store_type in ("Shapefile", "PostGIS"):
+            dlg._warn_if_reaches_nothing(
+                {"workspace": "topp", "name": "s", "type": store_type}
+            )
+        self.assertEqual(asked, ["available_with_geom", "available"])
+
+    def test_a_shapefile_that_is_gone_after_its_publish_says_so(self):
+        """A published table is in no list, so an empty list was no error. Only
+        its layer opens the file (measured on 2.28.5 and 3.0.2)."""
+        dlg = SyncDialog()
+        warnings = []
+        dlg.show_warning_message = warnings.append
+        dlg._available_tables = lambda ws, name, listing: []
+        dlg.gs = mock.Mock()
+        dlg.gs.get_feature_types.return_value = ([{"name": "roads"}], 200)
+        store = {"workspace": "topp", "name": "s", "type": "Shapefile"}
+        dlg.gs.get_feature_type.return_value = ({"name": "roads"}, 200)
+        dlg._warn_if_reaches_nothing(store)
+        self.assertEqual(warnings, [])
+        dlg.gs.get_feature_type.side_effect = RuntimeError("Index 0 out of bounds")
+        dlg._warn_if_reaches_nothing(store)
+        dlg.gs.get_feature_type.assert_called_with("topp", "s", "roads")
+        self.assertIn("GeoServer cannot read 'topp:s'", warnings[0])
+        self.assertIn("Index 0 out of bounds", warnings[0])
+
+    def reset(self, answer):
+        """Reset the shapefile store 'roads'; `answer` is what listing it does."""
+
         class GS:
             class rest_service:
                 class rest_endpoints:
@@ -993,13 +1031,46 @@ class TestStoreReachAndReset(unittest.TestCase):
                     def datastore(ws, ds):
                         return f"/rest/workspaces/{ws}/datastores/{ds}.json"
 
+                    @staticmethod
+                    def featuretypes(ws, ds):
+                        return f"/rest/workspaces/{ws}/datastores/{ds}/fts"
+
         dlg = SyncDialog()
         dlg.gs = GS()
-        sent = []
-        dlg._raw_rest = lambda method, path, **kw: sent.append((method, path))
+        sent, warnings = [], []
+
+        def raw_rest(method, path, params=None, **kwargs):
+            sent.append((method, path, params))
+            if method == "get":
+                return answer()
+
+        dlg._raw_rest = raw_rest
         dlg.show_success_message = lambda text: None
-        dlg._reset_datastore(["pg", "topp", "PostGIS", "Yes"])
-        self.assertEqual(sent, [("post", "/rest/workspaces/topp/datastores/pg/reset")])
+        dlg.show_warning_message = warnings.append
+        dlg._reset_datastore(["roads", "topp", "Shapefile", "Yes"])
+        return sent, warnings
+
+    def test_reset_posts_to_the_datastores_reset_path_and_reads_the_store(self):
+        response = mock.Mock(json=lambda: {"list": {"string": ["roads"]}})
+        sent, warnings = self.reset(lambda: response)
+        path = "/rest/workspaces/topp/datastores/roads"
+        self.assertEqual(
+            sent,
+            [
+                ("post", f"{path}/reset", None),
+                ("get", f"{path}/fts", {"list": "available_with_geom"}),
+            ],
+        )
+        self.assertEqual(warnings, [])
+
+    def test_a_reset_of_a_store_geoserver_cannot_open_says_so(self):
+        """It said "GeoServer re-reads it", in green, and nothing more."""
+
+        def broken():
+            raise RuntimeError("HTTP 500: Index 0 out of bounds")
+
+        _sent, (warning,) = self.reset(broken)
+        self.assertIn("GeoServer cannot read 'topp:roads' (HTTP 500: Index 0", warning)
 
 
 class TestDatastoreUpdate(unittest.TestCase):

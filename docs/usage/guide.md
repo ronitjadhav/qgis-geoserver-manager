@@ -49,15 +49,21 @@ is slow to answer, a **Waiting for GeoServer** box appears, with **Cancel**.
 A server that went away never freezes QGIS. For some reads that take many
 requests, such as a sort of a long list, the box shows the progress. A save waits the
 same way. Its request is already sent, so after a **Cancel** the server can
-still apply it, and the tab reloads when GeoServer answers. Until then, the
-task list of QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit
-before the save ends.
+still apply it. The form stays closed, and the tab reloads when GeoServer
+answers. Until then, the task list of QGIS shows **GeoServer Manager:
+saving…**, and QGIS does not quit before the save ends.
 
 A form refuses bad input before it closes, and keeps what you typed. Bad
 input is a name that is taken, a layer that is not on the server, or a zoom
 range that ends before it starts. In the picker of a list, Enter adds the name. Esc,
 **Cancel** and the close button of the window ask before they discard an
 edit.
+
+When GeoServer refuses the save, or the connection is cut, the form opens
+again. It holds what you typed, and says why in red. Correct the value and
+save again, or press **Cancel**. A file or a layer uploaded from QGIS is
+different: its form closes when the upload starts. If the upload fails, the
+message bar says why, and the form does not open again.
 
 Every delete asks first, and says what else goes with it. GeoServer deletes
 recursively: a workspace takes its stores, layers and styles with it.
@@ -138,9 +144,10 @@ parameters and their values, exactly as GeoServer stores them.
 - The **Advanced** tab lists every other connection parameter (pool size,
   timeouts, Loose bbox...) in a table. Change, add or remove a row there. A
   removed row removes the parameter.
-- After a save, the plugin asks GeoServer to open the store. If GeoServer
-  cannot (a wrong host, password or path), a warning says so at once, with
-  the reason GeoServer gives.
+- After a save or a **Reset**, the plugin asks GeoServer to open the store. If
+  GeoServer cannot (a wrong host, password or path), a warning says so at
+  once, with the reason GeoServer gives. A GeoPackage that is not there gives
+  no warning: GeoServer makes an empty file, unless the store is read-only.
 
 Row action: **Reset** makes GeoServer read the store again, after its tables
 or files changed outside GeoServer.
@@ -179,8 +186,8 @@ plugin then also empties the tile cache of the layer. The form refuses a
 layer without an EPSG code before anything is sent.
 
 **Click a name** to edit a store: its name, URL, description, and whether it
-is enabled. A rename keeps its coverages and layers. After a save, a warning
-says so at once if GeoServer cannot read the file.
+is enabled. A rename keeps its coverages and layers. After a save or a
+**Reset**, a warning says so at once if GeoServer cannot read the file.
 
 Row actions: **Coverages** lists the coverages a store publishes, with their
 details. **Publish a coverage** turns a coverage the store holds, but does
@@ -241,6 +248,8 @@ WMTS.
 :width: 420px
 
 Publishing a table. The **Table** list only offers the tables not published yet.
+When GeoServer cannot open the datastore, the list is empty and the form says
+why.
 ```
 
 A project layer is written to a file before the upload. When that takes a
@@ -320,6 +329,10 @@ The first two are buttons; the other actions are in the **More** menu.
 **Preview**: drag to pan, scroll to zoom, click a feature for its attributes.
 ```
 
+When GeoServer cannot draw the layer, the preview says why. For example, the
+style uses an attribute the layer does not have, or the table is no longer in
+the database.
+
 ### Edit a layer
 
 Click the name of a layer to edit it. The first tab holds what you can
@@ -356,6 +369,12 @@ date or by height, as WMS and WFS dimensions:
   interval with a resolution, such as one day or 100 m.
 - **Default value**: what a request that names no value gets. The smallest
   value, the largest, the one nearest to a reference, or the reference itself.
+  GeoServer's own default is the time nearest to now, or the smallest
+  elevation.
+- **Reference value**: a time such as `2026-01-01T00:00:00Z`, or a number for
+  an elevation. GeoServer also stores a value it cannot read, and the layer
+  then leaves the capabilities. So such a value is refused, and the form
+  stays open.
 
 A dimension turned off keeps its settings, so it comes back the same when
 you turn it on again.
@@ -542,7 +561,8 @@ Row actions:
   type it in the order QGIS uses: xmin, xmax, ymin, ymax. The plugin sends
   the area in the CRS of the gridset. A **Truncate** asks first, as the row
   action does. GeoWebCache runs the task in the background, and the task
-  list opens.
+  list opens. It also opens when the answer to **Start** is lost: look there
+  if the task runs, before you start it again.
 - **Tasks** shows the running tasks of the layer, refreshed every 2 seconds,
   with how many tiles are done. **Stop all** ends them.
 - **Truncate** (the eraser) deletes all the cached tiles, in every gridset
@@ -758,10 +778,8 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   non-administrator**. An empty tab says that GeoServer lists nothing this
   account administers there. GeoServer refuses a change outside what the
   account administers (HTTP 403).
-- When GeoServer refuses a save after a form closed, the form opens again
-  with what you typed, and the message says why. A style document that is
-  not even well-formed, or a CQL filter GeoServer cannot read, is refused
-  before the form closes.
+- A style document that is not well-formed, or a CQL filter GeoServer cannot
+  read, is refused before anything is saved.
 - The interface follows the QGIS theme, dark themes included, and the
   language of QGIS: English, French or German.
   [Corrections and other languages are welcome](../development/translation.md).
