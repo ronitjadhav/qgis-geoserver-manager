@@ -138,9 +138,10 @@ parameters and their values, exactly as GeoServer stores them.
 - The **Advanced** tab lists every other connection parameter (pool size,
   timeouts, Loose bbox...) in a table. Change, add or remove a row there. A
   removed row removes the parameter.
-- After a save, the plugin asks GeoServer to open the store. If GeoServer
-  cannot (a wrong host, password or path), a warning says so at once, with
-  the reason GeoServer gives.
+- After a save or a **Reset**, the plugin asks GeoServer to open the store. If
+  GeoServer cannot (a wrong host, password or path), a warning says so at
+  once, with the reason GeoServer gives. A GeoPackage that is not there gives
+  no warning: GeoServer makes an empty file, unless the store is read-only.
 
 Row action: **Reset** makes GeoServer read the store again, after its tables
 or files changed outside GeoServer.
@@ -179,8 +180,8 @@ plugin then also empties the tile cache of the layer. The form refuses a
 layer without an EPSG code before anything is sent.
 
 **Click a name** to edit a store: its name, URL, description, and whether it
-is enabled. A rename keeps its coverages and layers. After a save, a warning
-says so at once if GeoServer cannot read the file.
+is enabled. A rename keeps its coverages and layers. After a save or a
+**Reset**, a warning says so at once if GeoServer cannot read the file.
 
 Row actions: **Coverages** lists the coverages a store publishes, with their
 details. **Publish a coverage** turns a coverage the store holds, but does
@@ -241,6 +242,8 @@ WMTS.
 :width: 420px
 
 Publishing a table. The **Table** list only offers the tables not published yet.
+When GeoServer cannot open the datastore, the list is empty and the form says
+why.
 ```
 
 A project layer is written to a file before the upload. When that takes a
@@ -356,6 +359,12 @@ date or by height, as WMS and WFS dimensions:
   interval with a resolution, such as one day or 100 m.
 - **Default value**: what a request that names no value gets. The smallest
   value, the largest, the one nearest to a reference, or the reference itself.
+  GeoServer's own default is the time nearest to now, or the smallest
+  elevation.
+- **Reference value**: a time such as `2026-01-01T00:00:00Z`, or a number for
+  an elevation. GeoServer also stores a value it cannot read, and the layer
+  then leaves the capabilities. So such a value is refused, and the form
+  stays open.
 
 A dimension turned off keeps its settings, so it comes back the same when
 you turn it on again.

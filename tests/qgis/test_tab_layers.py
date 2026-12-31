@@ -12,6 +12,7 @@ Usage from the repo root folder:
 """
 
 # standard library
+import copy
 import re
 import shutil
 import threading
@@ -1196,6 +1197,30 @@ class TestPublish(unittest.TestCase):
         ws.setCurrentText("empty")
         self.assertEqual(ds.count(), 0)
         self.assertEqual(table.count(), 0)
+
+    def test_a_store_geoserver_cannot_open_says_why_in_the_form(self):
+        """Its table list was empty, and only the log said why."""
+
+        def tables(ws, ds):
+            raise RuntimeError(f"HTTP 404: Could not load datastore: {ds}")
+
+        self.dlg._available_tables = tables
+        with patch.object(tab_layers_publish, "ResourceFormDialog", Rejecting):
+            self.dlg._publish_layer()
+        form = Rejecting.opened[-1]
+        said = form._validation_label
+
+        def shown():
+            return "" if said.isHidden() else said.text()
+
+        reason = "HTTP 404: Could not load datastore: taz_shapes"
+        self.assertEqual(shown(), reason)
+        form.get_widget("workspace").setCurrentText("empty")
+        self.assertEqual(shown(), "")
+        form.get_widget("workspace").setCurrentText("topp")
+        self.assertEqual(shown(), reason)
+        form.set_values({"source": tab_layers_publish._SOURCE_QGIS})
+        self.assertEqual(shown(), "")
 
     def test_a_raster_hides_the_style_option_it_ignores(self):
         from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
@@ -3379,6 +3404,13 @@ class TestSqlView(unittest.TestCase):
         self.assertEqual(entry["virtualTable"]["geometry"]["srid"], 2056)
 
 
+def dimensioned(default):
+    """DIMENSIONED, its time with this default value, or with none stored."""
+    stored = copy.deepcopy(DIMENSIONED)
+    stored["metadata"]["entry"][1]["dimensionInfo"]["defaultValue"] = default
+    return stored
+
+
 DIMENSIONED = {
     "name": "d",
     "attributes": {
@@ -3472,6 +3504,89 @@ class TestDimensions(unittest.TestCase):
             with self.assertRaises(ValueError, msg=said) as ctx:
                 self.dlg._check_dimensions(values)
             self.assertIn(said, str(ctx.exception))
+
+    def test_a_reference_value_geoserver_cannot_read_is_refused(self):
+        """It was saved in green; the layer then left the capabilities."""
+        for typed in (
+            {"time_default": "NEAREST", "time_reference": "2026-01-05"},
+            {
+                "elevation_enabled": True,
+                "elevation_attribute": "z",
+                "elevation_default": "FIXED",
+                "elevation_reference": "10 m",
+            },
+        ):
+            with self.subTest(typed=typed), self.assertRaises(ValueError) as ctx:
+                self.dlg._check_dimensions(dict(self.values, **typed))
+            self.assertIn("cannot read the reference value", str(ctx.exception))
+        self.dlg._check_dimensions(
+            dict(self.values, time_default="NEAREST", time_reference="current")
+        )
+
+    def test_a_reference_stored_by_another_client_blocks_no_other_edit(self):
+        stored = dimensioned({"strategy": "NEAREST", "referenceValue": "2026-01-05"})
+        seen = []
+
+        class Saving(ResourceFormDialog):
+            def exec(inner):
+                for key, text in (("title", "New"), ("time_reference", "2026-01-06")):
+                    inner.get_widget(key).setText(text)
+                    inner._on_accept()
+                    seen.append((bool(inner.result()), inner._validation_label.text()))
+                    inner.setResult(0)
+                return QDialog.DialogCode.Rejected
+
+        answer = Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
+        self.dlg._raw_rest = lambda method, path, **kwargs: answer
+        self.dlg._check_layer_edit = lambda ws, name, changes: None
+        with patch.object(tab_layers, "ResourceFormDialog", Saving):
+            self.dlg._show_layer_info(list(ROW))
+        self.assertEqual(seen[0], (True, ""))
+        self.assertFalse(seen[1][0])
+        self.assertIn("'2026-01-06'", seen[1][1])
+
+    def test_a_dimension_that_did_not_change_is_not_checked(self):
+        # A time that another client stored blocked the elevation.
+        stored = dimensioned({"strategy": "FIXED", "referenceValue": "2026-1-5"})
+        said, saved = [], []
+
+        class Saving(ResourceFormDialog):
+            def exec(inner):
+                if said:  # opened again
+                    return QDialog.DialogCode.Rejected
+                inner.get_widget("elevation_enabled").setChecked(True)
+                inner.set_values({"elevation_default": "FIXED"})
+                for reference in ("10 m", "10"):
+                    inner.set_values({"elevation_reference": reference})
+                    inner._on_accept()
+                    said.append(inner._validation_label.text())
+                return inner.result()
+
+        answer = Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
+        self.dlg._raw_rest = lambda method, path, **kwargs: answer
+        self.dlg._save_dimensions = lambda ws, store, values: saved.append(values)
+        self.dlg._load_layers = lambda: None
+        with patch.object(tab_layers, "ResourceFormDialog", Saving):
+            self.dlg._show_layer_info(list(ROW))
+        self.assertIn("'10 m'", said[0])
+        self.assertEqual([values["elevation_reference"] for values in saved], ["10"])
+
+        both = dict(self.values, elevation_enabled=True, time_reference="now")
+        self.assertEqual(
+            self.dlg._dimensions_changed(self.values, both), ["time", "elevation"]
+        )
+        with self.assertRaisesRegex(ValueError, "elevation dimension needs"):
+            self.dlg._save_layer(list(ROW), self.values, both)
+
+    def test_geoservers_own_default_is_offered_and_shown_when_none_is_stored(self):
+        """The form showed the smallest value, and the next Save of the tab
+        stored it: the map went from the newest day to the oldest."""
+        self.values = self.dlg._layer_form_values(ROW, dimensioned(None))
+        form = self.form()
+        self.assertEqual(form.get_values()["time_default"], "BUILTIN")
+        self.assertEqual(
+            form.get_widget("time_default").currentText(), "GeoServer's own default"
+        )
 
     def test_a_dimension_saved_keeps_the_other_metadata(self):
         sent = []

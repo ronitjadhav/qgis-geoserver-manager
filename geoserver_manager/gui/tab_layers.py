@@ -41,6 +41,7 @@ from geoserver_manager.toolbelt.payload import (
     dimension_form_values,
     keyword_list,
     metadata_entries,
+    reads_reference,
     text_of,
     unwrap,
     view_form_values,
@@ -592,6 +593,7 @@ class LayerTabMixin:
             ),
         ]
         strategies = [
+            (translate("LayerTabMixin", "GeoServer's own default"), "BUILTIN"),
             (translate("LayerTabMixin", "The smallest value"), "MINIMUM"),
             (translate("LayerTabMixin", "The largest value"), "MAXIMUM"),
             (
@@ -742,11 +744,12 @@ class LayerTabMixin:
 
     @staticmethod
     def _dimensions_changed(before, after):
-        """Whether the form changed a dimension. Pure.
+        """The dimensions the form changed. Pure.
 
         A dimension off before and after is unchanged: its fields are not
         saved, and an empty attribute reads back as the combo's first one.
         """
+        changed = []
         for dimension in DIMENSIONS:
             on = f"{dimension}_enabled"
             if on not in before or not (before[on] or after.get(on)):
@@ -756,13 +759,13 @@ class LayerTabMixin:
                 for key in before
                 if key.startswith(f"{dimension}_") and not key.endswith("_choices")
             ):
-                return True
-        return False
+                changed.append(dimension)
+        return changed
 
     @staticmethod
-    def _check_dimensions(values):
+    def _check_dimensions(values, dimensions=DIMENSIONS):
         """Refuse a dimension GeoServer would store and then break on. Pure."""
-        for dimension in DIMENSIONS:
+        for dimension in dimensions:
             if not values.get(f"{dimension}_enabled"):
                 continue
             name = (
@@ -778,15 +781,24 @@ class LayerTabMixin:
                         "none it can use.",
                     ).format(name)
                 )
-            if (
-                values.get(f"{dimension}_default") in ("NEAREST", "FIXED")
-                and not (values.get(f"{dimension}_reference") or "").strip()
-            ):
+            strategy = values.get(f"{dimension}_default")
+            reference = (values.get(f"{dimension}_reference") or "").strip()
+            if strategy in ("NEAREST", "FIXED") and not reference:
                 raise ValueError(
                     translate(
                         "LayerTabMixin",
                         "The {} dimension's default needs a reference value.",
                     ).format(name)
+                )
+            if strategy in ("NEAREST", "FIXED") and not reads_reference(
+                dimension, strategy, reference
+            ):
+                raise ValueError(
+                    translate(
+                        "LayerTabMixin",
+                        "GeoServer cannot read the reference value '{}'. Write a "
+                        "time as 2026-01-01T00:00:00Z, an elevation as a number.",
+                    ).format(reference)
                 )
             if (
                 dimension == "elevation"
@@ -960,7 +972,7 @@ class LayerTabMixin:
             values = dict(values, **typed)
 
         def check(after):
-            self._check_dimensions(after)
+            self._check_dimensions(after, self._dimensions_changed(before, after))
             self._check_layer_edit(
                 ws_name, name, self._layer_changes(before, after, kind)[0] or {}
             )
@@ -1148,9 +1160,10 @@ class LayerTabMixin:
                     ).format(after["name"], self._error_text(error))
                 ) from error
             saved = True
-        if self._dimensions_changed(before, after):
+        changed = self._dimensions_changed(before, after)
+        if changed:
             try:
-                self._check_dimensions(after)
+                self._check_dimensions(after, changed)
                 self._save_dimensions(ws_name, store, after)
             except Exception as error:
                 if not saved:

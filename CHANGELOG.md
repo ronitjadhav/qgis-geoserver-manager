@@ -69,6 +69,20 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   (HTTP 413) says who can raise the limit.
 - **Fixed.** Accents in a message from GeoServer are readable. *Forêt* was
   *ForÃªt*.
+- **Fixed.** A time or elevation reference value that GeoServer cannot read was
+  saved, and the layer then left the capabilities. The form now refuses such a
+  value, and says how to write it.
+- **Fixed.** The **Time** and **Elevation** tabs show GeoServer's own default
+  when the layer has no other. They showed the smallest value, and the next
+  save stored it. The map then went from the newest day to the oldest.
+- **Fixed.** A save of a workspace that was deleted while its form was open
+  changed the service settings of the whole server. The form now refuses it.
+- **Fixed.** A workspace edit that GeoServer refuses says "saved" only when a
+  part of it was.
+- **Fixed.** A shapefile datastore with a wrong path says so when you save it.
+  **Reset** says so too, for each store that GeoServer cannot open.
+- **Fixed.** When GeoServer cannot open a datastore, **Publish a Layer** says
+  why its list of tables is empty.
 - **Changed.** A list that loads again, after a save, an upload or a
   **Refresh**, keeps your search, your page and the row you selected. It went
   back to the first page, and most often lost the search.
