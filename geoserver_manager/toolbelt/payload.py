@@ -375,15 +375,15 @@ def dimension_info(dimension, values, stored=None):
     return info
 
 
-def with_dimensions(entries, values):
-    """The metadata entries with each dimension as the form left it, the
+def with_dimensions(entries, values, changed=DIMENSIONS):
+    """The metadata entries with each changed dimension as the form left it, the
     others kept: a metadata PUT replaces the whole map. A dimension turned
     off keeps its settings, with enabled false."""
     by_key = {e.get("@key"): e for e in entries if isinstance(e, dict)}
     kept = [
-        e for e in entries if not (isinstance(e, dict) and e.get("@key") in DIMENSIONS)
+        e for e in entries if not (isinstance(e, dict) and e.get("@key") in changed)
     ]
-    for dimension in DIMENSIONS:
+    for dimension in changed:
         stored = (by_key.get(dimension) or {}).get("dimensionInfo")
         if values.get(f"{dimension}_enabled"):
             info = dimension_info(dimension, values, stored)

@@ -3589,8 +3589,11 @@ class TestDimensions(unittest.TestCase):
         self.assertIn("'2026-01-06'", seen[1][1])
 
     def test_a_dimension_that_did_not_change_is_not_checked(self):
-        # A time that another client stored blocked the elevation.
+        # A time that another client stored blocked the elevation. Its steps have
+        # no size either, and the save wrote one.
         stored = dimensioned({"strategy": "FIXED", "referenceValue": "2026-1-5"})
+        time = stored["metadata"]["entry"][1]
+        time["dimensionInfo"]["presentation"] = "DISCRETE_INTERVAL"
         said, saved = [], []
 
         class Saving(ResourceFormDialog):
@@ -3605,14 +3608,20 @@ class TestDimensions(unittest.TestCase):
                     said.append(inner._validation_label.text())
                 return inner.result()
 
-        answer = Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
-        self.dlg._raw_rest = lambda method, path, **kwargs: answer
-        self.dlg._save_dimensions = lambda ws, store, values: saved.append(values)
+        def raw_rest(method, path, json=None, **kwargs):
+            if method == "put":
+                saved.extend(json["featureType"]["metadata"]["entry"])
+            return Answer({"featureType": dict(stored, srs="EPSG:4326"), "layer": {}})
+
+        self.dlg._raw_rest = raw_rest
         self.dlg._load_layers = lambda: None
         with patch.object(tab_layers, "ResourceFormDialog", Saving):
             self.dlg._show_layer_info(list(ROW))
         self.assertIn("'10 m'", said[0])
-        self.assertEqual([values["elevation_reference"] for values in saved], ["10"])
+        self.assertIn(time, saved)
+        self.assertEqual(
+            saved[-1]["dimensionInfo"]["defaultValue"]["referenceValue"], "10"
+        )
 
         both = dict(self.values, elevation_enabled=True, time_reference="now")
         self.assertEqual(
@@ -3642,7 +3651,7 @@ class TestDimensions(unittest.TestCase):
         after = dict(
             self.values, name="d", elevation_enabled=True, elevation_attribute="z"
         )
-        self.dlg._save_dimensions("topp", "pg", after)
+        self.dlg._save_dimensions("topp", "pg", after, ["elevation"])
         (_get, (method, body)) = sent
         keys = [e["@key"] for e in body["featureType"]["metadata"]["entry"]]
         self.assertEqual(keys, ["cachingEnabled", "time", "elevation"])

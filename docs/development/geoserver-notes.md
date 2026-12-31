@@ -235,7 +235,9 @@ carries a `TODO(#1)` comment at the call site.
   `P1D/CURRENT` and `P1D/NOW` break the layer. An elevation is a number, and
   a fixed one can be a range (`10/40`). `reads_reference()` in
   `toolbelt/payload.py` holds these rules. A time resolution is in
-  milliseconds: 86400000 shows as `P1D`. Off, the entry stays with `enabled`
+  milliseconds: 86400000 shows as `P1D`. GeoServer also stores
+  `DISCRETE_INTERVAL` without a `resolution` (2.28.5 and 3.0.2), so a save
+  writes only the dimension that changed. Off, the entry stays with `enabled`
   false and the capabilities leave it out. A PUT of the feature type without
   `metadata` keeps them. The same replace rule as for a SQL view applies to
   a metadata PUT. **A wrong attribute is answered 200**: the layer's

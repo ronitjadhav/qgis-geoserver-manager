@@ -1165,7 +1165,7 @@ class LayerTabMixin:
         if changed:
             try:
                 self._check_dimensions(after, changed)
-                self._save_dimensions(ws_name, store, after)
+                self._save_dimensions(ws_name, store, after, changed)
             except Exception as error:
                 if not saved:
                     raise
@@ -1175,8 +1175,8 @@ class LayerTabMixin:
                     ).format(after["name"], self._error_text(error))
                 ) from error
 
-    def _save_dimensions(self, ws_name, store, values):
-        """PUT the layer's time and elevation, keeping its other metadata.
+    def _save_dimensions(self, ws_name, store, values, changed):
+        """PUT the changed time and elevation, keeping the layer's other metadata.
 
         TODO(#1): the library's FeatureType models the time dimension only,
         and writes it as the whole metadata map (row 83). Measured on 2.28.5:
@@ -1185,7 +1185,7 @@ class LayerTabMixin:
         """
         path = self._resource_path(ws_name, VECTOR, store, values["name"])
         current = self._raw_rest("get", path).json().get("featureType") or {}
-        entries = with_dimensions(metadata_entries(current), values)
+        entries = with_dimensions(metadata_entries(current), values, changed)
         self._raw_rest(
             "put", path, json={"featureType": {"metadata": {"entry": entries}}}
         )

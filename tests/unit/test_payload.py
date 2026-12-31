@@ -379,6 +379,19 @@ class TestDimensions(unittest.TestCase):
         self.assertEqual(written[1], entries[1])  # what the form hides too
         self.assertEqual(len(written), 2)  # no elevation written
 
+    def test_a_dimension_that_did_not_change_is_written_as_it_is_stored(self):
+        # Steps without a size, from another client: no number to write again.
+        entries = DIMENSIONED["metadata"]["entry"]
+        info = {"enabled": True, "attribute": "z", "presentation": "DISCRETE_INTERVAL"}
+        odd = {"@key": "elevation", "dimensionInfo": info}
+        values = dimension_form_values({"metadata": {"entry": [*entries, odd]}})
+        values["time_default"] = "NEAREST"
+        written = with_dimensions([*entries, odd], values, ["time"])
+        self.assertIn(odd, written)
+        self.assertEqual(
+            written[-1]["dimensionInfo"]["defaultValue"]["strategy"], "NEAREST"
+        )
+
     def test_elevation_on_and_time_off_keeping_its_settings(self):
         values = dict(
             dimension_form_values(DIMENSIONED),
