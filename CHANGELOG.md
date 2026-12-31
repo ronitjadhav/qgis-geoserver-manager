@@ -24,6 +24,13 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Fixed.** A gridset that **Add a Gridset** made for a CRS with the north
   first, such as EPSG:3035 or EPSG:31467, stayed empty in QGIS. Delete such a
   gridset and add it again. Until then, **Add to QGIS** takes another one.
+- **Fixed.** A preview that stays white says why. GeoServer's reason, such as a
+  style that uses an attribute the layer does not have, was in QGIS's log only.
+  A layer that did not load gave the same words for each reason.
+- **Fixed.** The legend of a style no longer depends on a layer. When the first
+  layer of the workspace had a database that did not answer, each legend took
+  25 seconds and ended in a Java error.
+- **Fixed.** **Preview** and **Add to QGIS** load a layer with an `&` in its name.
 - **Fixed.** **Publish a Layer** kept the name of the first project layer when
   you picked another one. With **Replace**, the picked layer then overwrote
   the first one. The name now follows the picked layer, until you type your

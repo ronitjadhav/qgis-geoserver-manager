@@ -1899,6 +1899,8 @@ class LayerTabMixin:
         """
         workspace, _, name = qualified_name.rpartition(":")
         base = LayerTabMixin._service_base(base_url, workspace)
+        # A bare "&" ends the name in the source of a WMS or WMTS layer.
+        layers = (qualified_name if qualified_tiles else name).replace("&", "%26")
         username, password = credentials
         if authcfg:
             auth = f"&authcfg={authcfg}"
@@ -1911,7 +1913,7 @@ class LayerTabMixin:
             auth = ""
         if protocol == "WMS":
             return (
-                f"crs={crs}&format=image/png&layers={name}&styles="
+                f"crs={crs}&format=image/png&layers={layers}&styles="
                 f"&url={base}/ows&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
                 "wms",
             )
@@ -1921,7 +1923,7 @@ class LayerTabMixin:
             # crs=EPSG:4326 alongside made QGIS accept the layer and reproject
             # every tile on the fly (measured on 2.28.5 / QGIS 3.44).
             return (
-                f"format={image}&layers={qualified_name if qualified_tiles else name}&styles="
+                f"format={image}&layers={layers}&styles="
                 f"&tileMatrixSet={gridset}"
                 f"&url={base}/gwc/service/wmts?REQUEST=GetCapabilities"
                 f"&IgnoreGetMapUrl=1&IgnoreGetFeatureInfoUrl=1{auth}",
@@ -2055,21 +2057,60 @@ class LayerTabMixin:
         )
         if layer is None:
             return
+        self._open_preview(qualified, layer)
+
+    def _open_preview(self, qualified, layer):
+        """The window with the map of a layer or a layer group."""
         # The WMS layer reads its extent from the capabilities, in the URI's
         # EPSG:4326, the map's CRS (measured on 2.28.5): the resource GET
         # that fetched latLonBoundingBox for it was a second read of the same.
-        extent = layer.extent() if layer.isValid() else None
-        bbox = (
-            None
-            if extent is None or extent.isEmpty()
-            else (
+        bbox, reason = None, ""
+        if not layer.isValid():
+            try:
+                reason = self._wait_for(lambda: self._map_refusal(qualified))
+            except Exception as error:  # QGIS's own words are left to show
+                self.log(f"No reason from GeoServer for '{qualified}': {error}")
+        elif not layer.extent().isEmpty():
+            extent = layer.extent()
+            bbox = (
                 extent.xMinimum(),
                 extent.yMinimum(),
                 extent.xMaximum(),
                 extent.yMaximum(),
             )
+        LayerPreviewDialog(qualified, layer, bbox, parent=self, reason=reason).show()
+
+    def _map_refusal(self, qualified):
+        """Why GeoServer draws no map of this layer, or "". Runs in a worker.
+
+        QGIS says "Cannot calculate extent" for a disabled layer, a table that is
+        gone and a wrong password of the store alike. The question goes where
+        the preview goes, see _layer_uri: the global service knows no layer of
+        an isolated workspace.
+        TODO(#1): get_map() reads the capabilities first, of every layer.
+        """
+        workspace, _, name = qualified.rpartition(":")
+        endpoints = self.gs.ows_service.ows_endpoints
+        path = endpoints.wms()
+        if workspace:
+            path = endpoints.workspace_wms(quote(workspace, safe=""))
+        answer = self._raw_rest(
+            "get",
+            path,
+            params={
+                "service": "WMS",
+                "version": "1.1.1",
+                "request": "GetMap",
+                "layers": name,
+                "styles": "",
+                "srs": "EPSG:4326",
+                "bbox": "0,0,1,1",
+                "width": 1,
+                "height": 1,
+                "format": "image/png",
+            },
         )
-        LayerPreviewDialog(qualified, layer, bbox, parent=self).show()
+        return ows_exception(answer.text)
 
     def _add_layer_to_qgis(self, row_data):
         """Ask which protocol, then add the layer to the current QGIS project."""

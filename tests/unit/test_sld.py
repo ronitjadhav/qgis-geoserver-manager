@@ -21,7 +21,6 @@ from pathlib import Path
 from geoserver_manager.toolbelt.sld import (
     SLD_1_0,
     SLD_1_1,
-    has_raster_symbolizer,
     icon_package,
     icons_for_qgis,
     local_icons,
@@ -127,13 +126,6 @@ class TestEncoding(unittest.TestCase):
 
 
 class TestWhatAnSldHolds(unittest.TestCase):
-    def test_a_raster_style_is_told_from_a_vector_one(self):
-        # GetLegendGraphic needs a layer of the style's kind.
-        self.assertTrue(has_raster_symbolizer("<sld:RasterSymbolizer><ColorMap/>"))
-        self.assertTrue(has_raster_symbolizer("<se:RasterSymbolizer>"))
-        self.assertFalse(has_raster_symbolizer(GEOSERVER_SLD))
-        self.assertFalse(has_raster_symbolizer(None))
-
     def test_the_files_beside_the_style_are_its_relative_hrefs(self):
         sld = (
             '<OnlineResource xlink:type="simple" xlink:href="icons/pin.png"/>'
