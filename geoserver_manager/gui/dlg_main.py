@@ -13,13 +13,14 @@ to _start_load, which returns immediately and renders the rows when they land.
 import html
 import re
 import threading
+import time
 from concurrent.futures import CancelledError, ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.parse import urlparse
 
 import requests
 from qgis.core import Qgis, QgsApplication, QgsTask
-from qgis.gui import QgsMessageBar
+from qgis.gui import QgsMessageBar, QgsMessageBarItem
 from qgis.PyQt import sip, uic
 from qgis.PyQt.QtCore import (
     QByteArray,
@@ -31,7 +32,7 @@ from qgis.PyQt.QtCore import (
     QThread,
     QTimer,
 )
-from qgis.PyQt.QtGui import QPalette
+from qgis.PyQt.QtGui import QGuiApplication, QPalette
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QDialog,
@@ -44,8 +45,10 @@ from qgis.PyQt.QtWidgets import (
     QPushButton,
     QSizePolicy,
     QTableWidgetItem,
+    QTextBrowser,
     QWidget,
 )
+from urllib3.exceptions import ProtocolError
 
 from geoserver_manager.__about__ import __title__
 from geoserver_manager.gui.icons import icon
@@ -78,10 +81,8 @@ from geoserver_manager.toolbelt.rest import (
 _MAX_PARALLEL_REQUESTS = 8
 # Shared by every fan-out: each page flip added eight to those still running.
 _REQUEST_SLOTS = threading.BoundedSemaphore(_MAX_PARALLEL_REQUESTS)
+_REQUEST_SLOTS.last_move = 0
 _UNSAFE_IN_NAMES = "/?#%\\"
-# A cell longer than this gets its whole text as a tooltip: columns share the
-# width, so a list of gridsets or a long title is cut short on screen.
-_ELIDED_AFTER = 24
 
 # A read that answers within this many seconds never shows the waiting box, so
 # a healthy server looks exactly as it did when reads ran inline.
@@ -89,8 +90,9 @@ _WAIT_BEFORE_BOX = 0.3
 
 # The GeoServer series the plugin is tested with; another one gets a warning.
 _TESTED_SERIES = ((2, 28), (3, 0))
-# The jar every GeoServer Cloud service is built on, then Cloud's own version.
-_CLOUD_JAR = "gs-cloud-base-spring-boot-"
+# GeoServer Cloud's own jars, all with its version. Not one of them by name:
+# 3.0.3 renamed the one this looked for.
+_CLOUD_JAR = re.compile(r"gs-cloud-[a-z-]+-(\d.*)")
 # The lists a layer or layer group PUT replaces whole (_replaced_lists).
 _REPLACED_LISTS = ("authorityURLs", "identifiers")
 # GeoServer's 500 for a style naming a function it lacks.
@@ -106,6 +108,21 @@ def banner_html(text):
     return html.escape(str(text), quote=False).replace("\n", "<br>")
 
 
+def _request_slots():
+    """The slots all fan-outs share, or new ones when none moved for 10 seconds.
+
+    On a line that died, a request keeps its slot until its 120 s timeout, and
+    the next list waited for it. A server that is only slow gives one back now
+    and then.
+    """
+    global _REQUEST_SLOTS
+    now = time.time()  # not monotonic: a suspend stops that clock
+    if now - _REQUEST_SLOTS.last_move > 10:
+        _REQUEST_SLOTS = threading.BoundedSemaphore(_MAX_PARALLEL_REQUESTS)
+        _REQUEST_SLOTS.last_move = now
+    return _REQUEST_SLOTS
+
+
 class _Stop:
     """Stands in for a QgsTask where a loop only asks isCanceled().
 
@@ -118,6 +135,9 @@ class _Stop:
     def __init__(self, event):
         self._event = event
         self.progress = None
+
+    def set(self):
+        self._event.set()
 
     def isCanceled(self):  # noqa: N802 (QgsTask's spelling)
         return self._event.is_set()
@@ -175,9 +195,6 @@ class _FetchTask(QgsTask):
         self._on_finished = on_finished
         self._result = None
         self._error = None
-        # Set by _cancel_load: tells "the user pressed Cancel" apart from
-        # "another load superseded this one".
-        self.user_cancelled = False
         # Set by _cancel_load for a load that a newer one replaced: that one
         # says nothing. Any other cancel (QGIS's task bar) says "cancelled".
         self.superseded = False
@@ -270,25 +287,29 @@ class GeoServerMainDialog(
         super().__init__(parent)
         self.iface = iface
         self.log = PlgLogger().log
+        self.box_parent = None  # QGIS's window, for an action of its Layers panel
         self.gs = None
         self.gs_connection = None  # what self.gs is built from, see _build_client
         self.gs_restricted = False  # the account administers only part of it
         self.gs_cloud = False  # GeoServer Cloud: a few answers differ
+        self._last_workspace = None  # of the last form saved, for the next one
         self._untested_warned = set()  # (url, version) said to be untested
         self._status_kind = "neutral"  # re-applied when the theme changes
 
         uic.loadUi(Path(__file__).parent / "dlg_main.ui", self)
+        # Not a dialog of QGIS's window: that stays above the map for good.
+        self.setWindowFlags(Qt.WindowType.Window)
         # It shows the version the server gives: never markup.
         self.lbl_status.setTextFormat(Qt.TextFormat.PlainText)
         self.plg_settings = PlgOptionsManager()
 
-        # Inline message bar (sits above the splitter)
         self.message_bar = QgsMessageBar(self)
         self.message_bar.setSizePolicy(
             QSizePolicy.Policy.Minimum, QSizePolicy.Policy.Fixed
         )
         self.message_bar_layout.insertWidget(0, self.message_bar)
 
+        self._problems = {}  # what is wrong -> its banner, see _problem
         self.splitter.setSizes([160, 740])
 
         self._icon_refresh_timer = QTimer(self)
@@ -325,6 +346,10 @@ class GeoServerMainDialog(
         self._detail_columns = ()  # the columns _row_detail fills
         self._cell_display = {}  # column -> label for a value (see _setup_table)
         self._table_generation = 0  # bumped per table: a late fill is dropped
+        self._place = None  # (tab, connection) of the search, the page and the row
+        self._chosen = None  # (name, workspace) of the row that was selected
+        self._found = None, ()  # the last search, and the rows it found
+        self._why_empty = None  # what a load that failed or was cancelled left
         # A running batch of deletes: its own slot, so a tab switch or F5 (which
         # supersede `_task`) cannot stop it half way without a word.
         self._delete = None
@@ -421,6 +446,8 @@ class GeoServerMainDialog(
                     # Its re-render would drop the row selected below.
                     self._search_timer.stop()
                     self._apply_filter()
+                if not self._filtered_rows and self._complete_rows(self._all_rows):
+                    self._apply_filter()
                 if self.resultsTable.rowCount():
                     self.resultsTable.setFocus()
                     self.resultsTable.selectRow(0)
@@ -441,6 +468,15 @@ class GeoServerMainDialog(
 
     # -- Settings persistence -----------------------------------------------
 
+    def bring_forward(self):
+        """Show the window in front of the others, also when it is minimised."""
+        if QGuiApplication.platformName().startswith("wayland"):
+            self.hide()  # there only a new window comes to the front
+        self.setWindowState(self.windowState() & ~Qt.WindowState.WindowMinimized)
+        self.show()
+        self.raise_()
+        self.activateWindow()
+
     def showEvent(self, event):  # noqa: N802 (Qt's own spelling)
         # Shown again after Close, by any route: the toolbar, or the layer
         # tree's Publish, which shows the dialog without reconnecting. Reset
@@ -448,6 +484,8 @@ class GeoServerMainDialog(
         # landed afterwards (the table, the upload's title and style, the
         # next layer of a batch) was dropped as if the dialog were gone.
         self._closing = False
+        # A child of QGIS's window stays above it on Wayland and on Windows.
+        self.windowHandle().setTransientParent(None)
         super().showEvent(event)
         if self._reload_on_show:
             # Close dropped a load; the layer tree's Publish shows no new one.
@@ -536,19 +574,47 @@ class GeoServerMainDialog(
     # -- Messages (inline banners) -----------------------------------------
 
     def show_success_message(self, text):
-        self.message_bar.pushMessage(
-            self.tr("Success"), banner_html(text), Qgis.MessageLevel.Success, 5
-        )
+        self._push_banner(self.tr("Success"), text, Qgis.MessageLevel.Success, 5)
 
     def show_error_message(self, text):
-        self.message_bar.pushMessage(
-            self.tr("Error"), banner_html(text), Qgis.MessageLevel.Critical, 0
-        )
+        return self._push_banner(self.tr("Error"), text, Qgis.MessageLevel.Critical)
 
     def show_warning_message(self, text):
-        self.message_bar.pushMessage(
-            self.tr("Warning"), banner_html(text), Qgis.MessageLevel.Warning, 0
-        )
+        return self._push_banner(self.tr("Warning"), text, Qgis.MessageLevel.Warning)
+
+    def _push_banner(self, title, text, level, seconds=0):
+        """Show a message with all of its text, up to six lines. Returns its item."""
+        text = banner_html(text)
+        for item in self.message_bar.items():
+            if (item.title(), item.text(), item.level()) == (title, text, level):
+                return item  # shown once, as QGIS's own pushMessage() does
+        item = QgsMessageBarItem(title, text, level, seconds)
+        self.message_bar.pushItem(item)
+        box = item.findChild(QTextBrowser)
+        if box is None:
+            return item
+        # QGIS caps the box at 1.75 lines, in its style sheet: the reason of a
+        # refused delete is on the second line.
+        box.setStyleSheet(re.sub(r"m(ax|in)-height:[^;]*;", "", box.styleSheet()))
+        line = box.fontMetrics().lineSpacing()
+
+        def fit(size):
+            box.setFixedHeight(max(2 * line, min(int(size.height()) + 6, 6 * line)))
+
+        box.document().documentLayout().documentSizeChanged.connect(fit)
+        fit(box.document().size())
+        return item
+
+    def _problem(self, what, item=None):
+        """The banner a new try of `what` ended with, or None when it works.
+
+        It replaces the banner of the last try: errors stay until closed, and
+        that one hid the success that followed it."""
+        last = self._problems.pop(what, None)
+        if last is not item and last in self.message_bar.items():
+            self.message_bar.popWidget(last)
+        if item is not None:
+            self._problems[what] = item
 
     # -- Connection --------------------------------------------------------
 
@@ -572,12 +638,11 @@ class GeoServerMainDialog(
         """
         if not settings.has_credentials():
             self._set_status(self.tr("Not configured"), "error")
-            self.show_warning_message(
-                self.tr(
-                    "GeoServer is not configured. Open Settings to add the URL, "
-                    "user name and password."
-                )
+            message = self.tr(
+                "GeoServer is not configured. Open Settings to add the URL, "
+                "user name and password."
             )
+            self._problem("connection", self.show_warning_message(message))
             return None
 
         username, password = settings.get_credentials()
@@ -601,7 +666,7 @@ class GeoServerMainDialog(
                     "authentication database: its master password was probably "
                     "declined. Open Settings and save them again."
                 )
-            self.show_error_message(message)
+            self._problem("connection", self.show_error_message(message))
             return None
 
         from geoservercloud import GeoServerCloud
@@ -664,14 +729,15 @@ class GeoServerMainDialog(
                 gs.rest_service.rest_client,
                 "get",
                 f"{gs.rest_service.rest_endpoints.base_url}/about/manifest.json",
-                params={"manifest": f"{_CLOUD_JAR}.*"},
+                params={"manifest": "gs-cloud-.*"},
             ).json()
         except Exception:  # best effort, as the version itself
             return ""
         for resource in unwrap(payload, "about", "resource"):
             name = str(resource.get("@name", "")) if isinstance(resource, dict) else ""
-            if name.startswith(_CLOUD_JAR):
-                return name[len(_CLOUD_JAR) :]
+            jar = _CLOUD_JAR.fullmatch(name)
+            if jar:
+                return jar.group(1)
         return ""
 
     @staticmethod
@@ -777,7 +843,7 @@ class GeoServerMainDialog(
             if problem is not None:
                 status, message = problem
                 self._set_status(status, "error")
-                self.show_error_message(message)
+                self._problem("connection", self.show_error_message(message))
                 self.log(
                     f"Connection check failed: {status}",
                     log_level=Qgis.MessageLevel.Critical,
@@ -786,9 +852,11 @@ class GeoServerMainDialog(
                 # data in the row cache, reachable through search and pagination.
                 self._reset_table_state()
                 return
+            self._problem("connection")
             self.gs = gs
             self.gs_restricted = restricted
             self.gs_cloud = version.startswith("GeoServer Cloud")
+            gs.rest_service.rest_client.cloud = self.gs_cloud  # quote_plus_signs()
             self.setWindowTitle(f"{__title__}: {urlparse(url).netloc or url}")
             if restricted:
                 status = self.tr("Connected as a non-administrator: {}").format(url)
@@ -868,9 +936,7 @@ class GeoServerMainDialog(
 
     # -- Background loading ------------------------------------------------
 
-    def _run_in_task(
-        self, failure_message, work, on_success, on_cancel=None, busy_text=None
-    ):
+    def _run_in_task(self, failure_message, work, on_success, on_cancel=None):
         """Run work(task) off the GUI thread, then on_success(result) here.
 
         Only stateless REST reads belong in work: the client's wms / wmts
@@ -890,9 +956,7 @@ class GeoServerMainDialog(
                 # read "Nothing here yet", as if the server had nothing.
                 self._say_load_cancelled()
 
-        self._launch_task(
-            "_task", failure_message, work, on_success, cancelled, busy_text=busy_text
-        )
+        self._launch_task("_task", failure_message, work, on_success, cancelled)
 
     def _run_quietly(self, failure_message, work, on_success):
         """Run work(task) in a slot of its own, without the table's loading state.
@@ -969,11 +1033,6 @@ class GeoServerMainDialog(
             if getattr(self, slot) is not task:
                 # A newer task took over the slot: that one owns the table and
                 # the Cancel button now.
-                if slot == "_upload" and error is not None:
-                    self.log(
-                        f"{failure_message}: {self._logged_error(error)}",
-                        log_level=Qgis.MessageLevel.Critical,
-                    )
                 return
             # Free the slot even when the dialog is closing. A slot left
             # occupied is what kept a reopened dialog on "Cancel" for good.
@@ -1031,6 +1090,12 @@ class GeoServerMainDialog(
             elif error is not None:
                 self._report_failure(failure_message, error)
                 outcome = "failed"
+                if slot == "_task" and self.gs is not None:
+                    # Not "Nothing here yet": the server may hold plenty.
+                    self._why_empty = self.tr(
+                        "The list did not load. Press Refresh (F5)."
+                    )
+                    self.lbl_page_info.setText(self._why_empty)
             elif ok or completed:
                 on_success(result)
                 outcome = "done"
@@ -1085,12 +1150,10 @@ class GeoServerMainDialog(
         for slot in ("_upload", "_delete"):
             running = getattr(self, slot)
             if user and running is not None:
-                running.user_cancelled = True
                 running.cancel()
                 return
         task = self._task
         if task is not None:
-            task.user_cancelled = user
             task.superseded = not user
             if user:
                 # cancel() only sets a flag, which the worker reads between
@@ -1112,9 +1175,8 @@ class GeoServerMainDialog(
         """The table stays as the cancelled load left it: say why it is empty."""
         self._set_loading(self._loading())
         if not self._loading() and not self._all_rows:
-            self.lbl_page_info.setText(
-                self.tr("Loading cancelled. Refresh to try again.")
-            )
+            self._why_empty = self.tr("Loading cancelled. Refresh to try again.")
+            self.lbl_page_info.setText(self._why_empty)
         self.show_warning_message(self.tr("Loading cancelled."))
 
     def _loading(self):
@@ -1130,6 +1192,8 @@ class GeoServerMainDialog(
             tooltip = self.tr("Refresh the list from the server (F5)")
         elif self._upload is not None:
             tooltip = self.tr("Cancel the upload")
+            # Beside another tab's "Loading…", a bare Cancel stopped the upload.
+            self.btn_refresh.setText(tooltip)
         elif self._delete is not None:
             tooltip = self.tr("Stop after the current one")
         else:
@@ -1278,9 +1342,7 @@ class GeoServerMainDialog(
         self._delete_selected_callback = None
         self._row_actions = []
         self._extra_click_callbacks = {}
-        self._all_rows = []
-        self._filtered_rows = []
-        self._current_page = 0
+        self._forget_rows()
         self.resultsTable.clearContents()
         self.resultsTable.setRowCount(0)
         self.lbl_page_number.setText("1")
@@ -1293,6 +1355,15 @@ class GeoServerMainDialog(
         ):
             button.setEnabled(False)
 
+    def _forget_rows(self):
+        """Empty the row cache, keeping the name of the one selected row."""
+        if self._all_rows:
+            selected = self._get_selected_rows()
+            self._chosen = selected[0][:2] if len(selected) == 1 else None
+        self._all_rows = []
+        self._filtered_rows = []
+        self._why_empty = None
+
     def _on_nav_changed(self, index):
         """Load data for the selected navigation tab."""
         if index < 0:
@@ -1302,9 +1373,14 @@ class GeoServerMainDialog(
             # looking like an empty server.
             self.lbl_page_info.setText(self._empty_state_text())
             return
-        self.searchBox.clear()
-        self._search_timer.stop()  # clear() may have armed it
         self._reset_table_state()
+        place = (index, self.gs_connection)
+        if place != self._place:
+            # Another list. The same one again (a save, F5, an upload) keeps its
+            # search, its page and its row.
+            self._place, self._current_page, self._chosen = place, 0, None
+            self.searchBox.clear()
+            self._search_timer.stop()  # clear() may have armed it
         getattr(self, self.TABS[index][2])()
 
     # -- Reusable table helpers --------------------------------------------
@@ -1384,9 +1460,7 @@ class GeoServerMainDialog(
         # Loaders call this before fetching, so drop the previous rows here too:
         # a fetch that raises must not leave them to be repainted under the new
         # headers (see _reset_table_state).
-        self._all_rows = []
-        self._filtered_rows = []
-        self._current_page = 0
+        self._forget_rows()
         self.resultsTable.clear()
         self.resultsTable.setColumnCount(len(columns))
         self.resultsTable.setHorizontalHeaderLabels(columns)
@@ -1436,28 +1510,44 @@ class GeoServerMainDialog(
         return selected
 
     def _populate_rows(self, rows):
-        """Store all rows and show the first page."""
+        """Store all rows and show the page and the row that were on screen."""
         self._all_rows = rows
-        self._current_page = 0
-        self._apply_filter()
+        self._apply_filter(self._current_page)
+        start = self._current_page * self._page_size
+        page = self._filtered_rows[start : start + self._page_size]
+        # A second column that is not the workspace changes with a save.
+        key = 2 if self._cell_click_callback(1) else 1
+        chosen = (self._chosen or ())[:key]
+        found = [index for index, row in enumerate(page) if row[:key] == chosen]
+        if len(found) == 1:
+            self.resultsTable.selectRow(found[0])
 
-    def _apply_filter(self):
-        """Filter _all_rows by the current search text, then show page."""
-        search = self.searchBox.text().lower()
-        if search:
-            # What the cell shows, and what it holds: "raster" finds a
-            # "RASTER" layer shown as "Raster", as it did before.
-            self._filtered_rows = [
-                row
-                for row in self._all_rows
-                if any(
-                    search in text.lower()
-                    for column, value in enumerate(row)
-                    for text in (str(value), self._cell_label(column, value))
-                )
-            ]
-        else:
-            self._filtered_rows = list(self._all_rows)
+    def _matches(self, row):
+        """Whether the row has every word of the search."""
+        # What the cell shows, and what it holds: "raster" finds a
+        # "RASTER" layer shown as "Raster". And the full name, "topp:states".
+        texts = [":".join(map(str, row[1::-1]))]
+        for column, value in enumerate(row):
+            texts += (str(value), self._cell_label(column, value))
+        text = "\n".join(texts).lower()
+        return all(word in text for word in self.searchBox.text().lower().split())
+
+    def _apply_filter(self, page=0):
+        """Filter _all_rows by the current search text, then show a page."""
+        words = self.searchBox.text().lower().split()
+        search = (self._place, words)
+        before = self._found[1] if self._found[0] == search else ()
+        # Loaded again, the column that matched is empty: such a row stays until
+        # it is read.
+        self._filtered_rows = [
+            row
+            for row in self._all_rows
+            if not words
+            or (tuple(row[:2]) in before and self._unread(row))
+            or self._matches(row)
+        ]
+        if self._all_rows:
+            self._found = search, {tuple(row[:2]) for row in self._filtered_rows}
         if (
             self._sort is not None
             and self._sort[0] in self._detail_columns
@@ -1478,7 +1568,7 @@ class GeoServerMainDialog(
 
             self._filtered_rows.sort(key=sort_key, reverse=descending)
         self._show_sort_indicator()
-        self._current_page = 0
+        self._current_page = min(page, self._total_pages - 1)
         self._show_page()
 
     def _on_header_clicked(self, column):
@@ -1547,6 +1637,7 @@ class GeoServerMainDialog(
             for col, val in enumerate(values):
                 text = self._cell_label(col, val)
                 item = QTableWidgetItem(text)
+                item.setToolTip(text)  # a narrow column cuts it: "EPSG:4326, EPSG:…"
                 # "(global)" in a Workspace column has nowhere to go, so it is
                 # not drawn as a link (the click skips it too).
                 is_link = self._cell_click_callback(col) is not None and (
@@ -1560,16 +1651,13 @@ class GeoServerMainDialog(
                     font = item.font()
                     font.setUnderline(True)
                     item.setFont(font)
-                    item.setToolTip(
+                    hint = (
                         # Enter opens the row's own resource, not a workspace.
                         self.tr("Click to open (or select and press Enter)")
                         if col == 0
                         else self.tr("Click to open")
                     )
-                elif len(text) > _ELIDED_AFTER:
-                    # A narrow column cuts it ("EPSG:4326, EPSG:…"): the whole
-                    # value on hover.
-                    item.setToolTip(text)
+                    item.setToolTip(f"{text}\n{hint}")
                 self.resultsTable.setItem(row_idx, col, item)
             if self._row_actions:
                 self.resultsTable.setCellWidget(
@@ -1616,14 +1704,29 @@ class GeoServerMainDialog(
         if total == 0:
             return self._empty_state_text()
         start = self._current_page * self._page_size
-        return self.tr("Results {} to {} (out of %n item(s))", None, total).format(
-            start + 1, min(start + self._page_size, total)
+        shown = (
+            self.tr("Results {} to {} (out of %n item(s) so far)", None, total)
+            if self._searched_in_part()
+            else self.tr("Results {} to {} (out of %n item(s))", None, total)
+        )
+        return shown.format(start + 1, min(start + self._page_size, total))
+
+    def _searched_in_part(self):
+        """Whether the search has rows whose details are not there."""
+        return bool(self.searchBox.text().strip()) and any(
+            map(self._unread, self._all_rows)
         )
 
     def _empty_state_text(self):
         """What an empty table should say: why it is empty, and what helps."""
         if self.gs is None:
             return self.tr("Not connected. Press Refresh (F5), or open Settings.")
+        if self._task is not None:
+            return self.tr("Loading…")
+        if self._why_empty and not self._all_rows:
+            return self._why_empty
+        if self._searched_in_part():
+            return self.tr("No name matches. Enter searches every column.")
         search = self.searchBox.text().strip()
         if search and self._all_rows:
             return self.tr("Nothing matches '{}'. Esc clears the filter.").format(
@@ -1649,6 +1752,10 @@ class GeoServerMainDialog(
 
     def _on_cell_clicked(self, row, col):
         """Open the resource behind a link cell; other cells just select."""
+        if QApplication.keyboardModifiers() & (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
+        ):
+            return  # one more row for the selection
         callback = self._cell_click_callback(col)
         if callback is None or not self._require_connection():
             return
@@ -1679,7 +1786,7 @@ class GeoServerMainDialog(
                 continue
             btn = QPushButton(widget)
             btn.setProperty("resourceIcon", icon_name)
-            btn.setIcon(icon(icon_name, widget.palette()))
+            btn.setIcon(icon(icon_name, self.resultsTable.palette()))
             btn.setIconSize(QSize(20, 20))
             btn.setAccessibleName(label)
             btn.setAccessibleDescription(tooltip)
@@ -1728,7 +1835,9 @@ class GeoServerMainDialog(
             button.setAutoDefault(False)
             button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
             button.installEventFilter(self)
-            self._style_action_button(button, widget.palette(), selected=False)
+            self._style_action_button(
+                button, self.resultsTable.palette(), selected=False
+            )
         return widget
 
     def eventFilter(self, watched, event):  # noqa: N802 (Qt's own spelling)
@@ -1872,6 +1981,11 @@ class GeoServerMainDialog(
             for column in self._detail_columns
         )
 
+    def _unread(self, row):
+        """True while a row is pending, and if it could not be read: all dashes."""
+        cells = {row[column] for column in self._detail_columns if column < len(row)}
+        return self._pending(row) or cells == {"-"}
+
     def _apply_details(self, rows, results):
         """Write fetched cells into the rows, in place. Returns the failures.
 
@@ -1892,7 +2006,8 @@ class GeoServerMainDialog(
         return failures
 
     def _repaint_details(self):
-        """Refresh the visible detail cells, keeping the selection."""
+        """Refresh the visible detail cells and the line under them, keeping the
+        selection."""
         start = self._current_page * self._page_size
         for index in range(self.resultsTable.rowCount()):
             if start + index >= len(self._filtered_rows):
@@ -1903,9 +2018,8 @@ class GeoServerMainDialog(
                 if item is not None and column < len(row):
                     text = self._cell_label(column, row[column])
                     item.setText(text)
-                    # As _show_page does: a gridset list cut by its column
-                    # had no hover text when it landed here.
-                    item.setToolTip(text if len(text) > _ELIDED_AFTER else "")
+                    item.setToolTip(text)  # as _show_page does
+        self.lbl_page_info.setText(self._page_info_text())
 
     def _fill_details(self, rows):
         """Fetch the pending detail cells of these rows in the background.
@@ -1930,7 +2044,14 @@ class GeoServerMainDialog(
             if generation != self._table_generation:
                 return  # another tab's table now
             self._report_partial_failures(self._apply_details(todo, results))
-            self._repaint_details()
+            if all(map(self._matches, todo)):
+                self._repaint_details()
+                return
+            # The search found one of them before the list was loaded again, and
+            # not any more: left there, Ctrl+A took it along for a delete.
+            rows = self._all_rows
+            self._forget_rows()
+            self._populate_rows(rows)
 
         self._detail_rows = todo
         self._launch_task(
@@ -1943,12 +2064,12 @@ class GeoServerMainDialog(
         )
 
     def _complete_rows(self, rows):
-        """Fetch the pending cells of these rows now, waiting. False on failure.
+        """Fetch the missing cells of these rows now, waiting. False on failure.
 
         What a row action or a sort on a detail column needs: the
         row's full values, not the marker.
         """
-        todo = [row for row in rows if self._pending(row)]
+        todo = [row for row in rows if self._unread(row)]
         if not todo or self._row_detail is None:
             return True
         if not self._require_connection():
@@ -2051,6 +2172,9 @@ class GeoServerMainDialog(
                 "GeoServer answered with something that is not its REST API "
                 "(a sign-in page?)",
             )
+        problem = GeoServerMainDialog._network_problem(error)
+        if problem:
+            return problem
         response = getattr(error, "response", None)
         # QGIS 4.2 writes a label expression as SLD functions under its own names.
         unknown = _UNKNOWN_FUNCTION.search(getattr(response, "text", "") or str(error))
@@ -2069,19 +2193,63 @@ class GeoServerMainDialog(
             # "HTTP 500: the reason", not "500 Server Error:  for url: <the
             # whole request URL>": the URL is noise in a banner, and the log
             # line carries the same text.
-            return f"HTTP {status}: {summary}" if summary else f"HTTP {status}"
+            text = f"HTTP {status}: {summary}" if summary else f"HTTP {status}"
+            advice = GeoServerMainDialog._advice(status)
+            return f"{text}. {advice}" if advice else text
         if summary and summary not in str(error):
             return f"{error}: {summary}"
-        return GeoServerMainDialog._network_problem(error) or str(error)
+        return str(error)
+
+    @staticmethod
+    def _advice(status):
+        """What to do about an answer of the web server in front of GeoServer,
+        whose page says "413 Request Entity Too Large" and no more; else ""."""
+        translate = QCoreApplication.translate
+        if status == 413:
+            return translate(
+                "GeoServerMainDialog",
+                "The web server in front of GeoServer does not accept an upload of "
+                "this size. Ask its administrator for a higher limit.",
+            )
+        if status in (502, 503, 504):
+            return translate(
+                "GeoServerMainDialog",
+                "The web server in front of GeoServer does not reach it. GeoServer "
+                "is stopped, busy or still starting. Try again in a few minutes.",
+            )
+        return ""
+
+    @staticmethod
+    def _answer_lost(error):
+        """Whether a write went out and only its answer is missing. The change
+        may be there, and a second try then says "already exists"."""
+        method = getattr(getattr(error, "request", None), "method", None)
+        if method in (None, "GET"):
+            return False
+        upload = getattr(error.request, "body", None)
+        if hasattr(upload, "sent") and upload.sent < len(upload):
+            return False  # cut on its way: GeoServer did not get the file
+        cause = error.args[0] if error.args else None
+        return (
+            isinstance(error, requests.exceptions.ReadTimeout)
+            or isinstance(cause, ProtocolError)
+            or getattr(error.response, "status_code", None) == 504
+        )
 
     @staticmethod
     def _network_problem(error):
-        """A request that never reached GeoServer, said in the user's language,
-        or None. urllib3's own words ("HTTPConnectionPool(host=…): Max
+        """A request that got no answer, said in the user's language, or
+        None. urllib3's own words ("HTTPConnectionPool(host=…): Max
         retries exceeded…") cannot be translated, and the connection check
         words the same cases."""
         exceptions = requests.exceptions
         translate = QCoreApplication.translate
+        if GeoServerMainDialog._answer_lost(error):
+            return translate(
+                "GeoServerMainDialog",
+                "The answer of GeoServer did not arrive. It may have made the change "
+                "all the same: refresh the list before you try again.",
+            )
         # Timeout first: a connect timeout is a ConnectionError too.
         if isinstance(error, exceptions.Timeout):
             return translate(
@@ -2191,7 +2359,8 @@ class GeoServerMainDialog(
             self._report_failure(failure_message, e)
             return False
         finally:
-            self.unsetCursor()
+            if not sip.isdeleted(self):  # unloaded while the action waited
+                self.unsetCursor()
 
     def _fetch(self, action, failure_message, in_worker=True, stop=None):
         """_run_action for reads: return the value, or None after reporting.
@@ -2214,8 +2383,8 @@ class GeoServerMainDialog(
         """_fetch for a fan-out: `work(task)` gets a stand-in task whose
         isCanceled() turns true on the waiting box's Cancel, so no more GETs
         start once the user stopped waiting."""
-        stop = threading.Event()
-        return self._fetch(lambda: work(_Stop(stop)), failure_message, stop=stop)
+        stop = _Stop(threading.Event())
+        return self._fetch(lambda: work(stop), failure_message, stop=stop)
 
     def _wait_for(self, action, write=False, stop=None):
         """Run action() in a worker thread and return its value, or raise its error.
@@ -2227,8 +2396,9 @@ class GeoServerMainDialog(
         loop safe: no click can reach the dialog, a form or QGIS while a read
         is outstanding, so nothing can start a second one or clear `self.gs`.
         Cancel raises Abandoned. The request itself runs to the library's
-        own timeout and its answer is dropped. `stop`, a threading.Event, is
-        set on Cancel for work that can stop early (a fan-out). `write` marks
+        own timeout and its answer is dropped. `stop`, a _Stop, is set on
+        Cancel for work that can stop early (a fan-out), and the progress such
+        work reports to it moves the bar of the box. `write` marks
         a save: it still lands after a Cancel, so _run_action says so and the
         tab reloads once the thread ends, showing whether it did; until then
         a _SaveWatch keeps QGIS from quitting before it ends.
@@ -2270,7 +2440,7 @@ class GeoServerMainDialog(
                 0,
                 0,
                 # A form's own read must block the form, not only this dialog.
-                QApplication.activeModalWidget() or self,
+                QApplication.activeModalWidget() or self.box_parent or self,
             )
             box.setWindowTitle(__title__)
             box.setWindowModality(Qt.WindowModality.ApplicationModal)
@@ -2278,6 +2448,11 @@ class GeoServerMainDialog(
             box.show()
             try:
                 while not done.wait(0.05):
+                    progress = getattr(stop, "progress", None)
+                    if progress is not None:
+                        # Below 100: there the box closes itself.
+                        box.setMaximum(100)
+                        box.setValue(min(99, int(progress)))
                     QCoreApplication.processEvents()
                     # A result that landed meanwhile is kept, Cancel or not.
                     if box.wasCanceled() and not done.is_set():
@@ -2317,6 +2492,9 @@ class GeoServerMainDialog(
                 ):
                     raise
                 raise ValueError(self._error_text(error)) from error
+            self._last_workspace = (
+                scope(values.get("workspace")) or self._last_workspace
+            )
 
         return validate
 
@@ -2425,7 +2603,7 @@ class GeoServerMainDialog(
         workspace cannot blank the table. Only stateless REST reads belong
         here: GeoServerCloud.wms / .wmts are shared state. At most
         _MAX_PARALLEL_REQUESTS items run at once in the whole plugin, so fn
-        must not fan out itself.
+        must not fan out itself (see _request_slots).
 
         Given the running task, each finished item reports progress, and once
         it is cancelled an item not started yet is not run: it yields (None,
@@ -2438,9 +2616,10 @@ class GeoServerMainDialog(
 
         def guarded(item):
             # Asked per item, not per result: a slow first result hid the cancel.
-            while not _REQUEST_SLOTS.acquire(timeout=0.05):
+            while not (slots := _request_slots()).acquire(timeout=0.05):
                 if cancelled():
                     return (None, CancelledError())
+            slots.last_move = time.time()
             try:
                 if cancelled():
                     return (None, CancelledError())
@@ -2448,7 +2627,8 @@ class GeoServerMainDialog(
             except Exception as e:  # reported by the caller, per item
                 return (None, e)
             finally:
-                _REQUEST_SLOTS.release()
+                slots.last_move = time.time()
+                slots.release()
 
         results = [None] * len(items)
         with ThreadPoolExecutor(max_workers=_MAX_PARALLEL_REQUESTS) as pool:
@@ -2479,26 +2659,31 @@ class GeoServerMainDialog(
         dlg.get_widget(picker).currentTextChanged.connect(show)
         show(first)
 
-    def _warn_if_store_unreachable(self, name, read):
+    def _warn_if_store_unreachable(self, name, read, was=None):
         """After a save or a reset: make GeoServer open the store, say if it cannot.
 
         GeoServer stores whatever URL, path or password it is given and only
         fails when a layer is listed or drawn. `read()` is a cheap GET that
         forces the connection (a store's unpublished tables, coverages or
-        remote layers); it runs in the worker behind the waiting box.
+        remote layers); it runs in the worker behind the waiting box. `was` is
+        its name before the save, where that can change.
         """
+        server, item = self.gs_connection and self.gs_connection[0], None
+        if was and was != name:
+            self._problem(("store", server, was))  # it names a store that is gone
         try:
             self._wait_for(read)
         except Abandoned:
             return
         except Exception as error:  # the reason is what the user needs
-            self.show_warning_message(
+            item = self.show_warning_message(
                 self.tr(
                     "GeoServer cannot read '{}' ({}). Check the connection, the "
                     "path and the password. The server log says why: Server tab, "
                     "Logging, Show the log."
                 ).format(name, self._error_text(error).rstrip("."))
             )
+        self._problem(("store", server, name), item)
 
     def _report_partial_failures(self, failures):
         """One warning banner for the items a listing could not fetch.
@@ -2750,7 +2935,8 @@ class GeoServerMainDialog(
         was already sent. An aborted *Replace* keeps the store, its layer and
         its configuration, but GeoServer has already deleted the previous
         file (a layer with no data behind it), so that one is a warning with
-        the way out.
+        the way out. It says "may": behind a proxy that stores the body
+        first, as nginx does, GeoServer saw nothing and the layer still works.
 
         :param kind: "datastore" / "coverage store", translated by the caller.
         :param tab: the tab to look at, translated by the caller.
@@ -2766,8 +2952,8 @@ class GeoServerMainDialog(
         if kept:
             message = self.tr(
                 "Upload of '{name}' cancelled: GeoServer kept the {kind} and its "
-                "layer, but had already removed their data file. Upload it again with "
-                "Replace ticked, or delete the {kind}."
+                "layer, but may have removed their data file. If the layer no longer "
+                "works, upload it again with Replace ticked, or delete the {kind}."
             )
         elif kept is None:
             message = self.tr(

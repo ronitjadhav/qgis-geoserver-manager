@@ -23,6 +23,13 @@ carries a `TODO(#1)` comment at the call site.
   text: "Unknown layer: …" or "A GridSet with name … does not exist". GeoServer's own
   error bodies are the same on 3.0.1. A path with no endpoint at all is new there: a
   404 `application/problem+json` such as `{"detail": "No endpoint GET …"}`.
+- GeoServer's error texts are UTF-8, sent as `text/plain` without a charset. `requests`
+  then reads them as Latin-1 ("ForÃªt"), so `summarise_body` turns them back (2.28.5).
+- An nginx in front of GeoServer refuses a body over `client_max_body_size` (1 MB when it
+  is not set) with a 413. The answer arrives on a slow line too, although nginx stops
+  reading the body after 30 s (measured with a streamed upload). When GeoServer does not
+  answer within `proxy_read_timeout` (60 s), nginx sends a 504 and GeoServer works on. So
+  `_error_text` treats a 504 on a write like an answer that never came.
 - `create_workspace` and `create_datastore` **upsert**. There is no `update_*`, no
   workspace rename, no "set default workspace" call (the
   `set_default_workspace=True` kwarg only sets a client-side attribute). Those are
@@ -102,6 +109,11 @@ carries a `TODO(#1)` comment at the call site.
 - **Thread safety:** the REST methods are stateless `requests.*` calls and are safe to
   run through `_fan_out` (the datastore list does this). `self.wms` / `self.wmts` on
   the client are shared state. OWS calls must not be fanned out the same way.
+- **Connections** (row 73 of #1): the library opens one for every request. With HTTPS
+  that is a handshake each time: 80 of them for the Styles tab with 170 styles.
+  `keep_connections()` in `toolbelt/dependencies.py` lets reads share theirs for 4
+  seconds. Then new ones open, because Apache drops an idle connection after 5 seconds.
+  The next read would then fail (measured). A write always opens its own.
 - **File-based datastores** (row 30 of #1): the library's typed creators stop at
   PostGIS, JNDI and PMTiles. So the Shapefile, *Directory of spatial files (shapefiles)*
   and GeoPackage forms build their parameter map and go through the generic
@@ -258,10 +270,41 @@ carries a `TODO(#1)` comment at the call site.
   embedded preview's WMS layer likewise reads its extent from the capabilities, in the
   URI's EPSG:4326. So no resource GET is needed for its bounds, nor a group GET for a
   layer group's. Spearfish, stored in EPSG:26713, comes back as its lon/lat box.
-- **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913`) and *no*
+- **Add to QGIS as WMS**: the images come in the project's CRS where GeoServer draws them
+  right there (`_draws_in()`). In EPSG:4326, as before, QGIS warped each one: in an
+  EPSG:3857 project the labels were squeezed and thin lines broke. Three cases keep
+  EPSG:4326. In them the layer is valid, and its map is wrong. Every projected EPSG code
+  was compared, on 2.28.5 and 3.0.2.
+  - GeoServer lists codes that it cannot decode, such as EPSG:6933 and EPSG:6247. QGIS
+    then shows nothing. A GetMap without a layer tells in 2 ms: its exception is
+    `InvalidCRS`, or `LayerNotDefined` for a good code.
+  - QGIS turns the map of a CRS that counts to the west or the south, such as EPSG:2053.
+  - GeoServer cuts a transverse Mercator map 45 degrees from the central meridian. So a
+    layer more than 30 degrees outside the CRS's area of use stays in EPSG:4326.
+
+  The area of use of some CRSs crosses 180 degrees: EPSG:3851 goes from 161 to -171.
+  QGIS warps an EPSG:4326 image to the wrong place there, so the project's CRS matters
+  most in these.
+
+  This misses four old grids. GeoServer draws EPSG:2066, 3407, 24100 and 24370 between 18
+  and 46 km too far north.
+
+  A code the capabilities do not list works too: GeoServer drew EPSG:2154 for a workspace
+  limited to 4326 and 3857 (2.28.5). The two previews keep EPSG:4326, because they read
+  the extent in it.
+- **QGIS keeps a service's capabilities.** WMS and WMTS ones stay on disk for a day.
+  WFS ones stay in memory for a minute. 3.40, 3.44, 4.0 and 4.2 all do this. A layer
+  published after the first *Add to QGIS* of its workspace was then "not found".
+  `_fresh_capabilities()` drops the three documents of the service. For a WFS layer, it
+  also turns off that memory while the layer is built (`qgis/wfsMemoryCacheDelay` -1).
+- **Add to QGIS as WMTS**: the URI names the tile matrix set (`EPSG:900913` first) and *no*
   `crs=`. With `crs=EPSG:4326` beside it, QGIS accepted the layer, reported it as 4326
   and reprojected every tile on the fly (measured against the sandbox). Without it,
-  the layer takes the tile matrix's own CRS.
+  the layer takes the tile matrix's own CRS. QGIS calls a layer valid when the image
+  format or the gridset is not one of its own (a JPEG-only cache, a layer without
+  `EPSG:900913`). GeoServer then refuses each tile with a 400, and the map stays empty.
+  GeoServer Cloud caches a raster as JPEG only. So `_tiles_offered()` reads the tile
+  layer first (measured on 2.28.5, Cloud 3.0.2 and QGIS 3.44).
 - **Add to QGIS goes through the workspace's own service** (measured on 2.28.5 /
   QGIS 3.44). An isolated workspace's layers are in no global capabilities. On
   `{base}/ows` and `{base}/gwc/service/wmts`, its WMS and WMTS layers were invalid
@@ -326,9 +369,26 @@ carries a `TODO(#1)` comment at the call site.
   deleting the store later **leaves the uploaded file** in the data directory. A
   *Replace* (the same PUT onto the existing store) makes GeoServer re-read the table.
   A column added to the GeoPackage is served at once, by REST and by
-  DescribeFeatureType (measured on 2.28.5). No reset has to follow it. A QGIS layer
-  name must pass `toolbelt/qgis_export.geoserver_name()` first: it becomes a WFS type
-  name, so it has to be an XML NCName.
+  DescribeFeatureType (measured on 2.28.5). No reset has to follow it. The title, the
+  abstract and the keywords on the server stay, so the form suggests none for a
+  Replace. A QGIS layer name must pass `toolbelt/qgis_export.geoserver_name()` first: it
+  becomes a WFS type name, so it has to be an XML NCName. GeoPackage calls its key
+  column `fid`, and GeoServer serves the key as the feature's id, not as an attribute.
+  GDAL refuses a layer whose own `fid` repeats or holds text. `export_to_geopackage`
+  then writes it again with a key called `gsm_fid`. GeoServer serves `fid` as an
+  ordinary attribute there (measured on 2.28.5 and 3.0.2).
+- **A Replace leaves the old tiles** (measured on 2.28.5 and 3.0.2, vector and
+  raster). GeoServer truncates a cached layer for a new style, but not for a new file.
+  GeoWebCache then answers a HIT with the old data. So `_drop_old_tiles` truncates the
+  layer in the upload's worker, which runs on after a Close. A layer group that shows
+  the layer keeps its own old tiles.
+- **Field names and WFS** (measured on 2.28.5 and 3.0.2). A field name must be an XML
+  name: `Pop 2020`, `2020`, `100%` and `km²` are not. A feature with a value in such a
+  field makes the GML answer an exception, "Error encoding object to xml-element". QGIS
+  then opens the layer as valid, with no feature. GeoJSON and DescribeFeatureType still
+  work. On 2.28.5 a style that uses the field fails too: the attribute is "not found".
+  On 3.0.2 it draws. `qgis_export.wfs_refused_names()` asks expat, which has the same
+  table of letters as GeoServer: `é` and `名` pass, `ș` and `²` do not.
 - **Publishing a QGIS raster** (rows 31–32 of #1) uploads a GeoTIFF:
   `PUT .../coveragestores/{name}/file.geotiff?configure=first&coverageName={name}`
   with `Content-Type: image/tiff`. Measured on 2.28.5: GeoServer saves the body as
@@ -336,19 +396,30 @@ carries a `TODO(#1)` comment at the call site.
   coverage named by `coverageName` (the store's name without it), published as a
   layer with the SRS and bounds read from the file. A second PUT to the same store
   **replaces the file and re-reads the coverage** (no `update` parameter needed), so
-  *Replace* is the same request again. A partial coverage PUT merges (`title`,
-  `abstract`, `keywords`). Deleting the store, or even its workspace, leaves the file
-  in the data directory. On the QGIS side, `QgsRasterFileWriter` honours
-  `COMPRESS=DEFLATE` and `TILED=YES`. Given the layer's CRS, it writes a CRS override
+  *Replace* is the same request again. It configures the coverage anew (also on
+  3.0.2). The title and the keywords go back to GeoServer's own, and `advertised` to
+  true. Only the abstract stays. So the form suggests the texts of QGIS for a raster's
+  Replace too. A partial coverage PUT merges (`title`, `abstract`, `keywords`). Deleting
+  the store, or even its workspace, leaves the file in the data directory. On the QGIS
+  side, `QgsRasterFileWriter` honours `COMPRESS=DEFLATE`, `TILED=YES` and
+  `NUM_THREADS=ALL_CPUS`. The last one writes 36 million RGB pixels in 0.5 s instead of
+  1.3 s (16 threads). Given the layer's CRS, it writes a CRS override
   into the file *without* reprojecting the pixels, which is what an override means.
   So `export_to_geotiff` passes `layer.crs()`. A raster that already is a plain local
-  GeoTIFF (no subdataset, no `/vsicurl/`, no override) is uploaded as it is.
+  GeoTIFF (no subdataset, no `/vsicurl/`, no override) is uploaded as it is. GeoServer
+  gets the `.tif` alone. So `local_geotiff_path` compares its own position and CRS with
+  the layer's, which can come from an `.aux.xml` or a `.tfw` beside it. Without a
+  position, GeoServer 2.28.5 answers a 500 "Error while storing uploaded file:" with no
+  reason. Without a CRS, it publishes the raster as EPSG:404000. With another position,
+  it publishes the raster there.
   GeoServer's `description` on a configured coverage is its own "Generated from
   <file>" note; the abstract is `abstract`, and the viewer prefers that.
   **A cancelled upload** (measured with the body aborted at 1.5 of 18 MB): a first
   upload leaves *nothing* (no store, no coverage, no file). A *Replace* keeps the
   store, the coverage and the layer configured, while GeoServer has already deleted
-  the previous file. That is a layer with no data behind it. So the upload streams
+  the previous file. That is a layer with no data behind it. A proxy can store the body
+  first, as nginx does by default. GeoServer then never sees the cancelled request, and
+  the layer still works: the message says "may". So the upload streams
   through `_run_upload`. Its `on_cancel` (`_store_upload_cancelled`, then
   `_report_cancelled_upload`) GETs the store afterwards and says which of the two
   happened. Closing the dialog lets an upload finish instead of stopping it. A
@@ -415,6 +486,36 @@ carries a `TODO(#1)` comment at the call site.
   of the layer's style uploaded it beside the style. QGIS also reads a `<Size>`
   given as `<ogc:Literal>` as 0, which draws nothing (the demo style `burg`). So
   `apply_sld_to_layer` hands such a Size over as its number.
+- **Which marks and hatches of QGIS GeoServer draws** (measured on 2.28.5 and 3.0.2).
+  QGIS 3.40, 3.44 and 4.2.3 write them alike. GeoServer draws 12 of the 37 marker
+  shapes right under the name QGIS writes. Its `arrow` and `cross` are other shapes.
+  These 2 and 9 more are right as `qgis://` and the name without underscores, such as
+  `qgis://semicircle` (`sld._MARKS`). It draws the other 14 under no name
+  (`sld._UNKNOWN_MARKS`). With one in a point symbol, every GetMap of the layer is an
+  exception; in a fill it draws nothing. So `layer_to_sld` refuses them. A hatch leaves
+  QGIS as the mark `horline` with a Size and a Rotation. A brush leaves it as
+  `horline`, `line`, `slash`, `backslash`, `cross` or `x`, without a Size. GeoServer
+  drew nothing for a hatch and for the first four brushes, and fat crosses for the
+  other two. It turns a mark inside its tile, so the lines of a turned
+  `shape://horline` do not meet. So a slanted line goes as `wkt://LINESTRING(…)`, from
+  corner to corner of its tile. That line is 1 unit high. Written in pixels, it was
+  painted three times over itself, and an opacity of 0.4 came out as 0.78. A brush gets
+  the size `8px`, because QGIS writes a symbol in map units with `uom` metre, where 8
+  is 8 metres. `brush://dense4` draws nothing. The other way, QGIS reads lines only
+  from a turned `horline` (by 180 degrees works, by 0 does not). Any name it does not
+  know becomes circles. So `apply_sld_to_layer` turns the names back.
+- **Opacity and sizes in a QGIS export** (same versions). QGIS writes the opacity of a
+  raster layer, but not of a vector layer, and the opacity of a symbol for a simple
+  fill only. GeoServer applies `<se:Opacity>` to the icon of a point, but not to a mark
+  or to an icon in a fill. So `layer_to_sld` multiplies the opacity of the layer into
+  each `fill-opacity` and `stroke-opacity`. It leaves out the labels, which QGIS draws
+  without it. The vendor option `composite` is no way out: on the first style of a map
+  it was applied twice (0.16 for 0.4). Sizes go out as pixels. Only when a whole symbol
+  is in map units does QGIS write `uom` metre, and GeoServer draws that right. Of the
+  data-defined values, QGIS writes the rotation of a marker only. `lost_in_sld` names
+  what is lost, for one warning after the upload. The other way, QGIS reads no
+  `<se:Opacity>` of an icon. So `apply_sld_to_layer` takes the highest opacity of the
+  style out of its colours and gives it to the layer.
 - **Per-workspace services and the namespace URI** (row 61, measured on 2.28.5):
   `/rest/services/{wfs|wcs|wmts}/workspaces/{ws}/settings.json` answers 404 without
   own settings. A `PUT` creates them or merges into them. `DELETE` falls back to the
@@ -450,9 +551,11 @@ carries a `TODO(#1)` comment at the call site.
   `/rest/reset` answer 200 at once on the sandbox. The pages of GeoServer's web
   interface are `/web/wicket/bookmarkable/{class}` (a wrong class is a 404).
 - **GeoServer Cloud** (the live suite runs on 2.28.6 and 3.0.2, both with a
-  `datadir` and a `pgconfig` catalog). Its gateway answers a path with an
-  encoded colon (`EPSG%3A4326`) with a 400, where GeoServer accepts it. So a
-  gridset or a qualified layer keeps its colon in a path. On 3.0.2 the tile
+  `datadir` and a `pgconfig` catalog). Its REST service refuses every path with
+  a percent sign, where GeoServer accepts it. That is a 400 on 3.0.2 and a 500 on
+  2.28.6. So a gridset (`EPSG:4326`) or a qualified layer keeps its colon in a path.
+  A space goes as a `+`, which Cloud reads as a space. There is no way to a name
+  with a plus sign or an accent. On 3.0.2 the tile
   service names every layer qualified on a workspace's endpoint too, and
   lists every workspace's layers there. Cloud 2.28.6 names them bare there,
   as GeoServer does. So *Add to QGIS* asks for the bare name, then for
@@ -468,6 +571,9 @@ carries a `TODO(#1)` comment at the call site.
   Cloud 2.28.6's own compose files ship RabbitMQ 4, on which its services
   cannot declare their event queues: they never learn a catalog change.
   RabbitMQ 3.13 works, and the live run uses it for 2.x.
+  The plugin tells Cloud from GeoServer by Cloud's own jars in the manifest,
+  `gs-cloud-<part>-<version>`. It asks for all of them, because 3.0.3 renamed the
+  one it asked for before.
 - **Non-administrator accounts** (measured on 2.28.5 with restricted accounts). REST
   lists and GETs only what the account administers. A resource it cannot see is a
   404 ("No such workspace"), not a 403. `workspaces/default.json` is a 404 when the
@@ -601,7 +707,11 @@ carries a `TODO(#1)` comment at the call site.
   `quote(name, safe="")`): `RestEndpoints` interpolates them raw, and `requests`
   sends `stores/a#b.json` as `stores/a`. `tab_styles.py` (`_style_path`) and
   `tab_gwc.py` (`_gwc_layer_path`, `safe=":"` for `ws:layer`) do the same, all to
-  drop once the library quotes.
+  drop once the library quotes. The library's own methods take a raw name.
+  GeoServer reads a `+` in a path as a space, so `delete_coverage_store(ws, "a+b")`
+  deleted "a b" (measured on 2.28.5). `quote_plus_signs()` in
+  `toolbelt/dependencies.py` quotes it in every path. On GeoServer Cloud it sends a
+  space as a `+`, because Cloud takes no quoted sign (see above).
 - **Tile cache (GeoWebCache)** (rows 42–47 of #1): GeoServer caches every layer and
   layer group by itself. So `GET /gwc/rest/layers.json` (a bare JSON array of names,
   `ws:name`, a global group bare) lists about everything published.
@@ -623,7 +733,8 @@ carries a `TODO(#1)` comment at the call site.
   document is the one GeoServer writes itself, the id left to the server. Truncate is `POST /gwc/rest/masstruncate`
   with `<truncateLayer><layerName>…` sent as **`text/xml`** (200, empty body).
   `application/xml` there is a 400 "Format extension unknown", while the layer PUTs
-  take `application/xml`. The seed endpoint wants one request per gridset × format.
+  take `application/xml`. A layer GWC does not cache is a 400 "Could not find layer".
+  The seed endpoint wants one request per gridset × format.
   `DELETE /gwc/rest/layers/{name}.json` drops the tiles and the configuration and
   leaves the layer published. `get_gwc_layer()` / `delete_gwc_layer()` take a
   workspace and a layer, so a global layer group (cached under its bare name) goes
@@ -647,7 +758,10 @@ carries a `TODO(#1)` comment at the call site.
   **It stores `metersPerUnit` 1.0 when it is missing**, also for a
   geographic CRS. The WMTS scale of level 0 was then 781 instead of 86
   million. The built-in EPSG:4326 has 111319.49079327358, which is also
-  QGIS's factor for degrees. **A DELETE of a gridset a layer uses answers
+  QGIS's factor for degrees. **It stores `yCoordinateFirst` false when it is
+  missing.** The WMTS capabilities then give each corner with the east first.
+  QGIS reads it in the order of the CRS, so with the north first (EPSG:3035,
+  EPSG:31467) the map stayed empty. **A DELETE of a gridset a layer uses answers
   200.** The layer keeps naming it, and the WMTS capabilities of the whole
   server are a 400 until the layer is fixed. Issue #6 had recorded a 500. A
   tile outside a gridset's extent is a 400 `TileOutOfRange`.

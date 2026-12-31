@@ -265,6 +265,7 @@ class DatastoreTabMixin:
                 "label": translate("DatastoreTabMixin", "Workspace"),
                 "type": "combo",
                 "options": workspace_names,
+                "default": self._last_workspace,
                 "required": True,
                 "read_only": edit_mode,
                 "help": translate(
@@ -1269,10 +1270,10 @@ class DatastoreTabMixin:
                     values["name"]
                 )
             )
-            self._warn_if_reaches_nothing(values)
+            self._warn_if_reaches_nothing(values, was=ds_name)
             self._load_datastores()
 
-    def _warn_if_reaches_nothing(self, values):
+    def _warn_if_reaches_nothing(self, values, was=None):
         """Listing the store's unpublished tables makes GeoServer connect: a
         wrong host, password or path shows now, not at the first layer."""
         ws, name = values["workspace"], values["name"]
@@ -1286,7 +1287,7 @@ class DatastoreTabMixin:
                 for layer in self._fetch_list(self.gs.get_feature_types, ws, name):
                     self._check(self.gs.get_feature_type(ws, name, layer["name"]))
 
-        self._warn_if_store_unreachable(f"{ws}:{name}", read)
+        self._warn_if_store_unreachable(f"{ws}:{name}", read, was=was and f"{ws}:{was}")
 
     def _reset_datastore(self, row_data):
         """Make GeoServer re-read the store: a changed schema, new tables, a

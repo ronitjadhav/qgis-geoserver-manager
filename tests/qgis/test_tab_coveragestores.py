@@ -40,6 +40,7 @@ from geoserver_manager.toolbelt.qgis_export import (
     local_geotiff_path,
 )
 from tests.qgis.sync_dialog import SyncDialog
+from tests.qgis.test_qgis_export import events_during, on_the_box, press_cancel
 
 start_app()
 
@@ -113,6 +114,10 @@ class FakeGS:
                 outer.calls.append(("PUT", path, dict(kwargs, data=data)))
                 return Response("")
 
+            def post(inner, path, **kwargs):
+                outer.calls.append(("POST", path, kwargs))
+                return Response("")
+
         class Endpoints:
             base_url = "/rest"
 
@@ -139,9 +144,16 @@ class FakeGS:
                     f"/coveragestores/{store_name}/coverages/{name}.json"
                 )
 
+        class GwcEndpoints:
+            base_url = "/gwc/rest"
+
+            def layers(inner, workspace_name):
+                return "/gwc/rest/layers.json"
+
         class Rest:
             rest_client = Client()
             rest_endpoints = Endpoints()
+            gwc_endpoints = GwcEndpoints()
 
             def resource_exists(inner, path):
                 return False  # no layer of the name in another store
@@ -154,6 +166,8 @@ class FakeGS:
     PUBLISHED = {"sfdem": ["sfdem"], "mosaic": []}  # the mosaic has none yet
 
     def payload_for(self, path, params):
+        if path == "/gwc/rest/layers.json":
+            return ["sf:My_DEM"]
         if path.endswith("/coveragestores.json"):
             workspace_name = path.split("/workspaces/")[1].split("/")[0]
             if workspace_name == self.broken_workspace:
@@ -406,7 +420,10 @@ class TestStoreAndCoverageDetail(unittest.TestCase):
         dlg._raw_rest = lambda method, path, **kw: sent.append((method, path, kw))
         dlg._coverage_store_detail = lambda ws, name: dict(SFDEM_STORE)
         dlg._published_coverage_names = lambda ws, name: ["sfdem"]
-        dlg._warn_if_store_unreachable = lambda name, read: None
+        dlg.checked = []
+        dlg._warn_if_store_unreachable = lambda name, read, was=None: (
+            dlg.checked.append((name, was))
+        )
         dlg._load_coverage_stores = lambda: None
         dlg.show_success_message = lambda text: None
 
@@ -445,6 +462,11 @@ class TestStoreAndCoverageDetail(unittest.TestCase):
             kwargs["json"],
             {"coverageStore": {"enabled": False, "description": "Edited"}},
         )
+
+    def test_the_check_after_a_rename_knows_the_old_name(self):
+        # The warning about the old name closes only then.
+        dlg, _form, _sent = self.store_dialog(name="new")
+        self.assertEqual(dlg.checked, [("sf:new", "sf:sfdem")])
 
     def test_an_untouched_form_sends_nothing(self):
         _dlg, _form, sent = self.store_dialog()
@@ -797,6 +819,16 @@ def write_raster(path, driver="GTiff", epsg=4326):
     return path
 
 
+def write_placed_raster(path, epsg=None):
+    """A GeoTIFF that QGIS places by the .aux.xml beside it, at 8 degrees east."""
+    write_raster(path, epsg=epsg)
+    Path(f"{path}.aux.xml").write_text(
+        "<PAMDataset><SRS>EPSG:4326</SRS>"
+        "<GeoTransform>8, 0.01, 0, 46.1, 0, -0.01</GeoTransform></PAMDataset>"
+    )
+    return path
+
+
 def gdal_info(path):
     from osgeo import gdal
 
@@ -850,11 +882,40 @@ class TestExportToGeotiff(RasterFixture):
             export_to_geotiff(layer, self.folder / "no" / "such" / "dir.tif")
         self.assertIn("dem", str(caught.exception))
 
+    def test_qgis_goes_on_while_it_is_written(self):
+        """A big raster froze QGIS until the file was written."""
+        layer = self.add_layer("dem")
+        turns = events_during(lambda: export_to_geotiff(layer, self.folder / "o.tif"))
+        self.assertGreater(turns, 0)
+
 
 class TestLocalGeotiffPath(RasterFixture):
     def test_a_plain_local_geotiff_is_the_file_itself(self):
         layer = self.add_layer("dem")
         self.assertEqual(local_geotiff_path(layer), self.folder / "dem.tif")
+
+    def test_statistics_beside_the_file_change_nothing(self):
+        # QGIS and GDAL write them into the same .aux.xml.
+        from osgeo import gdal
+
+        layer = self.add_layer("dem")
+        dataset = gdal.Open(layer.source())
+        dataset.GetRasterBand(1).ComputeStatistics(False)
+        dataset = None
+        self.assertTrue((self.folder / "dem.tif.aux.xml").exists())
+        self.assertEqual(local_geotiff_path(layer), self.folder / "dem.tif")
+
+    def test_a_geotiff_placed_by_a_file_beside_it_is_exported_instead(self):
+        """GeoServer gets the .tif alone. Without a position of its own it was a
+        500; with another one, the layer was published there."""
+        for epsg in (None, 4326):
+            with self.subTest(own=epsg):
+                path = write_placed_raster(self.folder / f"{epsg}.tif", epsg)
+                layer = QgsRasterLayer(str(path), "placed", "gdal")
+                self.assertIsNone(local_geotiff_path(layer))
+                info = gdal_info(export_to_geotiff(layer, self.folder / "out.tif"))
+                self.assertIn("4326", info["coordinateSystem"]["wkt"])
+                self.assertEqual(info["geoTransform"][:2], [8.0, 0.01])
 
     def test_other_formats_overrides_and_remote_files_are_exported_instead(self):
         self.assertIsNone(
@@ -965,6 +1026,18 @@ class TestPublishQgisRaster(RasterFixture):
         self.assertNotEqual(kwargs["data"], (self.folder / "dem.img").read_bytes())
         self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
 
+    def test_a_cancel_during_the_export_sends_nothing_and_leaves_no_file(self):
+        import glob
+        import tempfile
+
+        self.add_layer("dem", "dem.img", driver="HFA")
+        closed = on_the_box(self, press_cancel)
+        self.assertIsNone(self.publish())
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(self.puts(), [])
+        self.assertEqual(self.errors, [])
+        self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
+
     def test_an_existing_store_is_refused_unless_replace_is_ticked(self):
         self.add_layer("dem")
         self.dlg.gs = FakeGS(exists=True)
@@ -1024,6 +1097,43 @@ class TestPublishQgisRaster(RasterFixture):
         _upload, (_verb, _path, kwargs) = self.puts()
         self.assertEqual(
             kwargs["json"], {"coverage": {"keywords": {"string": ["dem", "terrain"]}}}
+        )
+
+    def test_a_replace_drops_the_tiles_of_the_old_raster(self):
+        """GeoWebCache served them on: GeoServer does not truncate for a new
+        file. A truncate that fails is a warning: the raster is published."""
+        self.add_layer("dem")
+        self.dlg._publish_qgis_raster(self.values(replace=True))
+        ((_verb, path, kwargs),) = [c for c in self.dlg.gs.calls if c[0] == "POST"]
+        self.assertEqual(path, "/gwc/rest/masstruncate")
+        self.assertIn(b"<layerName>sf:My_DEM</layerName>", kwargs["data"])
+        self.assertEqual(self.warnings, [])
+
+        def refuse(path, **kwargs):
+            raise RuntimeError("HTTP 403: Forbidden")
+
+        self.dlg.gs.rest_service.rest_client.post = refuse
+        self.successes.clear()
+        self.dlg._publish_qgis_raster(self.values(replace=True))
+        self.assertEqual(len(self.successes), 1)
+        old_tiles = (
+            "Failed to truncate the tile cache of 'sf:My_DEM': HTTP 403: Forbidden"
+        )
+        self.assertEqual(self.warnings, [old_tiles])
+
+        # Its texts refused too: that warning hid the one about the tiles.
+        put = self.dlg.gs.rest_service.rest_client.put
+        self.dlg.gs.rest_service.rest_client.put = lambda path, **kwargs: (
+            refuse(path) if "/coverages/" in path else put(path, **kwargs)
+        )
+        self.warnings.clear()
+        self.dlg._publish_qgis_raster({**self.values(replace=True), "title": "Relief"})
+        self.assertEqual(
+            self.warnings,
+            [
+                "Raster 'My_DEM' is published, but its title, abstract and keywords "
+                f"could not be set: HTTP 403: Forbidden. {old_tiles}"
+            ],
         )
 
     def test_a_raster_without_a_crs_is_refused_before_anything_is_sent(self):
@@ -1151,7 +1261,8 @@ class TestPublishQgisRaster(RasterFixture):
 
         self.dlg.gs = FakeGS(exists=True)  # a Replace: the store outlives its file
         report()
-        self.assertIn("removed their data file", self.warnings[-1])
+        # "may": behind a proxy that stores the body first, it kept it.
+        self.assertIn("may have removed their data file", self.warnings[-1])
         self.assertIn("coverage store", self.warnings[-1])
 
         self.dlg.gs = None  # a Refresh dropped the client meanwhile
@@ -1174,6 +1285,21 @@ class TestPublishQgisRaster(RasterFixture):
         self.assertIn("url", dlg._hidden_keys)
         self.assertEqual(dlg.get_widget("name").text(), "Riviere_DEM")
 
+    def test_the_form_follows_the_picked_raster(self):
+        """The first raster's name stayed: Replace then overwrote its store
+        with the picked one."""
+        dem = self.add_layer("dem")
+        slope = self.add_layer("Slope (%)", "slope.tif")
+        with patch.object(tab_coveragestores, "ResourceFormDialog", Recording):
+            self.dlg._add_coverage_store()
+        form = Recording.opened[-1]
+        form.set_values({"type": tab_coveragestores.QGIS_RASTER})
+        form.get_widget("qgis_layer").setLayer(dem)
+        self.assertEqual(form.get_values()["name"], "dem")
+        form.get_widget("qgis_layer").setLayer(slope)
+        self.assertEqual(form.get_values()["name"], "Slope")
+        self.assertEqual(form.get_values()["title"], "Slope (%)")
+
     def test_the_whole_add_flow_ends_in_a_banner_naming_the_layer(self):
         layer = self.add_layer("dem")
 
@@ -1185,7 +1311,8 @@ class TestPublishQgisRaster(RasterFixture):
 
         with patch.object(tab_coveragestores, "ResourceFormDialog", Accepting):
             self.dlg._add_coverage_store()
-        self.assertEqual(len(self.puts()), 1)
+        _upload, (_verb, _path, kwargs) = self.puts()
+        self.assertEqual(kwargs["json"], {"coverage": {"title": "dem"}})
         self.assertEqual(
             self.successes, ["Raster 'dem' uploaded and published as a layer."]
         )
@@ -1219,7 +1346,7 @@ class TestRasterUploadRunsInATask(RasterFixture):
             }
         )
         self.assertIsNotNone(self.dlg._upload)  # the upload slot, not a load
-        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel")
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
         self.assertEqual(self.dlg.lbl_page_info.text(), "Uploading…")
 
         waited = 0

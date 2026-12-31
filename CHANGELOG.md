@@ -4,6 +4,71 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 
 ## Unreleased
 
+- **Fixed.** Deleting a layer or a coverage store called `a+b` deleted the one
+  called `a b`, when the workspace had both. The edits of a datastore with a
+  plus sign in its name were refused.
+- **Fixed.** On GeoServer Cloud, a layer, layer group, style or store with a
+  space in its name did not open. It could not be saved or deleted either.
+- **Changed.** Lists load faster from a GeoServer that uses HTTPS or is far
+  away. The requests of a list now share their connections. Before, each one
+  opened its own.
+- **Fixed.** **Add to QGIS** and **Preview** find a layer right after it is
+  published. QGIS kept the earlier list of the workspace's layers, for WFS a
+  minute and for WMTS a day, so the new layer was "not found".
+- **Fixed.** A layer or a layer group added as WMS comes in the CRS of the
+  project, when GeoServer can draw it there. It always came in EPSG:4326, so
+  QGIS stretched its labels and broke its thin lines.
+- **Fixed.** A layer added as WMTS takes an image format and a gridset that its
+  tile cache has. It always asked for PNG in EPSG:900913. So a layer cached
+  only as JPEG, or only in a national grid, was added and stayed empty.
+- **Fixed.** A gridset that **Add a Gridset** made for a CRS with the north
+  first, such as EPSG:3035 or EPSG:31467, stayed empty in QGIS. Delete such a
+  gridset and add it again. Until then, **Add to QGIS** takes another one.
+- **Fixed.** **Publish a Layer** kept the name of the first project layer when
+  you picked another one. With **Replace**, the picked layer then overwrote
+  the first one. The name now follows the picked layer, until you type your
+  own. The title, the abstract and the keywords do so too. Before, the plugin
+  did not take them from QGIS.
+- **Fixed.** After a **Replace**, maps made of cached tiles still showed the
+  old data. The plugin now empties the tile cache of the layer.
+- **Fixed.** With a field name such as `Pop 2020`, a layer was published
+  without a warning, and WFS clients such as QGIS could not read it. A
+  warning now names the fields to rename.
+- **Fixed.** After a cancelled **Replace**, the message said that the data
+  file was gone. Behind some proxies the layer still works, and the message
+  now allows for that.
+- **Fixed.** QGIS no longer freezes while a large project layer is written to
+  a file before its upload. A box shows the progress, and its **Cancel** stops
+  the export.
+- **Changed.** A raster is written to a GeoTIFF with all processors of the
+  computer. That takes less than half the time on four of them.
+- **Fixed.** A layer whose field `fid` repeats or holds text is published, with
+  `fid` as an attribute. It was refused after a merge or a split, or with one
+  new feature that was not saved.
+- **Fixed.** A GeoTIFF with its position or its CRS in a file beside it
+  (`.aux.xml`, `.tfw`) is published where QGIS shows it. GeoServer refused it
+  with an HTTP 500, or published it somewhere else.
+- **Fixed.** GeoServer draws the hatched fills, the marker shapes and the
+  layer opacity of a style from QGIS. Hatches were empty, the opacity was
+  lost, and a half circle made every map of the layer an error. A marker
+  shape GeoServer does not know, such as a heart, is now refused by name.
+- **Fixed.** A style from QGIS that loses something on the way says so: sizes
+  in map units, data-defined values, the opacity of a symbol, dense patterns.
+- **Fixed.** Apply style shows the hatched fills of a style as lines in QGIS.
+  They were dots. The opacity of the style replaces the one of the layer.
+- **Fixed.** **Push style to GeoServer…** no longer takes a WMS, WMTS or XYZ
+  layer. It uploaded an empty style and reported a success, and GeoServer then
+  drew nothing for the layer.
+- **Fixed.** Push style and Apply style find a layer under the name Publish
+  gave it: *Cycle routes (2024)* is `Cycle_routes_2024` on the server.
+- **Fixed.** When GeoServer is down behind a web server (HTTP 502, 503 or 504),
+  the message says so. It said "Check the URL in Settings", but the URL was right.
+- **Fixed.** A save whose answer was lost says that GeoServer may have made the
+  change. It said only "Failed", and the second try then said "already exists".
+- **Fixed.** An upload that the web server in front of GeoServer finds too large
+  (HTTP 413) says who can raise the limit.
+- **Fixed.** Accents in a message from GeoServer are readable. *Forêt* was
+  *ForÃªt*.
 - **Fixed.** A time or elevation reference value that GeoServer cannot read was
   saved, and the layer then left the capabilities. The form now refuses such a
   value, and says how to write it.
@@ -18,6 +83,70 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   **Reset** says so too, for each store that GeoServer cannot open.
 - **Fixed.** When GeoServer cannot open a datastore, **Publish a Layer** says
   why its list of tables is empty.
+- **Changed.** A list that loads again, after a save, an upload or a
+  **Refresh**, keeps your search, your page and the row you selected. It went
+  back to the first page, and most often lost the search.
+- **Changed.** The search takes more than one word, and full names such as
+  `topp:states`. It also says when it did not look at every column yet. If no
+  row matches, press Enter to search them all.
+- **Fixed.** Ctrl+click and Shift+click on a name select the row. Each click
+  opened a form too.
+- **Fixed.** The Tab key goes from the list to the buttons of its rows, as the
+  guide says. It never left the list.
+- **Fixed.** Hold the mouse over any cell to read all of its text. A name that
+  its column cut short showed only "Click to open".
+- **Fixed.** A list that did not load says so. The line under it said
+  "Nothing here yet".
+- **Fixed.** The window no longer stays in front of QGIS. You can minimise and
+  maximise it, and click QGIS to bring the map forward.
+- **Fixed.** A message shows all of its text, up to six lines. The reason of a
+  refused delete was on the second line, which was cut.
+- **Changed.** Messages appear under the table. They appeared above it and
+  moved every row, so a click could hit another row.
+- **Fixed.** An error about the connection or a store closes when the next try
+  works. It came back under a green "Connected". A warning about a store names
+  its workspace too.
+- **Fixed.** In a narrow window, no button is cut and the search box stays
+  inside. That happened on **Tile Cache**, in French and German at the normal
+  size too.
+- **Fixed.** The selected entry of the list on the left does not jump to the
+  right.
+- **Fixed.** The help texts of the forms can be read in the dark themes of QGIS,
+  *Night Mapping* and *Blend of Gray*. They had almost the colour of the window.
+- **Fixed.** In a form, **Tab** goes to the next field, except in a code editor.
+  It typed a tab into an abstract, and never came out of a list of keywords, a
+  table or the parameters of a store.
+- **Fixed.** A form grows when a choice shows more fields, such as the type of a
+  datastore. They were below its lower edge.
+- **Fixed.** The **Style** column of a new layer group shows the style. It was a
+  few letters wide after you added a layer.
+- **Changed.** The editors for a SQL view, for a pasted style and for the
+  parameter filters of a tile cache use the height of the form. They stopped at
+  a few lines, however large the form was.
+- **Changed.** A click on the label of a check box ticks it, and a screen reader
+  gets the label and the help text of each field.
+- **Changed.** While a file uploads, the **Refresh** button says **Cancel the
+  upload**. In another tab that was still loading it said **Cancel**, and a
+  click stopped the upload.
+- **Changed.** The **Waiting for GeoServer** box shows how far a long read is,
+  such as a sort of a list with many layers.
+- **Fixed.** The save of a layer group with many styles is faster: it reads the
+  list of styles, and no longer each style. With 10 styles on a server 50
+  ms away, a new group is in the list after 1.1 seconds instead of 3.0.
+- **Changed.** **Create a Layer Group** offers the layers, groups and styles
+  of the chosen workspace, and the global ones. It offered the layers of every
+  workspace, and none of the workspace's own styles.
+- **Changed.** **Upload a Style** suggests the name of the file or the layer.
+- **Changed.** A form that adds a store or publishes a layer starts in the
+  workspace of the last form you saved.
+- **Fixed.** Every save of a SQL view's layer wrote its query again when the
+  query had Windows line ends, as GeoServer's web interface stores it. That
+  removed a change that someone else made to the query in between.
+- **Fixed.** After the network dropped, a Refresh could take up to two minutes
+  to fill the list, because it waited for lost requests. It no longer waits
+  for them when nothing came back for 10 seconds.
+- **Fixed.** GeoServer Cloud 3.0.3 is recognised. The plugin took it for a
+  GeoServer, so what it does differently for Cloud was missing.
 
 ## 1.1.0 - 2026-12-03
 

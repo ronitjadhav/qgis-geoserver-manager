@@ -533,6 +533,16 @@
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../toolbelt/probe.py" line="272" />
+        <source>GeoServer not available</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/probe.py" line="273" />
+        <source>The web server at {url} does not reach GeoServer behind it (HTTP {code}). GeoServer is stopped, busy or still starting. Try again in a few minutes.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../toolbelt/probe.py" line="274" />
         <source>Not the base URL</source>
         <translation type="unfinished" />
@@ -1525,6 +1535,21 @@
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../gui/dlg_main.py" line="2089" />
+        <source>The web server in front of GeoServer does not accept an upload of this size. Ask its administrator for a higher limit.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2095" />
+        <source>The web server in front of GeoServer does not reach it. GeoServer is stopped, busy or still starting. Try again in a few minutes.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="2125" />
+        <source>The answer of GeoServer did not arrive. It may have made the change all the same: refresh the list before you try again.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../gui/dlg_main.py" line="2087" />
         <source>GeoServer did not answer in time. Try again.</source>
         <translation type="unfinished" />
@@ -1702,6 +1727,11 @@
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../gui/dlg_main.py" line="1038" />
+        <source>The list did not load. Press Refresh (F5).</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../gui/dlg_main.py" line="1116" />
         <source>Loading cancelled. Refresh to try again.</source>
         <translation type="unfinished" />
@@ -1860,6 +1890,14 @@
         <translation type="unfinished" />
     </message>
     <message numerus="yes">
+        <location filename="../../gui/dlg_main.py" line="1636" />
+        <source>Results {} to {} (out of %n item(s) so far)</source>
+        <translation>
+            <numerusform>Results {} to {} (out of %n item so far)</numerusform>
+            <numerusform>Results {} to {} (out of %n items so far)</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
         <location filename="../../gui/dlg_main.py" line="1619" />
         <source>Results {} to {} (out of %n item(s))</source>
         <translation>
@@ -1870,6 +1908,11 @@
     <message>
         <location filename="../../gui/dlg_main.py" line="1626" />
         <source>Not connected. Press Refresh (F5), or open Settings.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/dlg_main.py" line="1653" />
+        <source>No name matches. Enter searches every column.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -2004,8 +2047,8 @@
         <translation type="unfinished" />
     </message>
     <message>
-        <location filename="../../gui/dlg_main.py" line="2767" />
-        <source>Upload of '{name}' cancelled: GeoServer kept the {kind} and its layer, but had already removed their data file. Upload it again with Replace ticked, or delete the {kind}.</source>
+        <location filename="../../gui/dlg_main.py" line="2768" />
+        <source>Upload of '{name}' cancelled: GeoServer kept the {kind} and its layer, but may have removed their data file. If the layer no longer works, upload it again with Replace ticked, or delete the {kind}.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -2269,6 +2312,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_gwc.py" line="539" />
         <source>'{}' is cached already.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_gwc.py" line="598" />
+        <source>Failed to truncate the tile cache of '{}': {}</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -3396,8 +3444,8 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         </translation>
     </message>
     <message>
-        <location filename="../../gui/tab_layers_publish.py" line="538" />
-        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store.
+        <location filename="../../gui/tab_layers_publish.py" line="590" />
+        <source>The plugin uploads each layer on its own, under the name shown: a vector as a GeoPackage datastore, a raster as a GeoTIFF coverage store. The title, the abstract and the keywords come from QGIS too. A vector that it replaces keeps those of the server.
 
 {}</source>
         <translation type="unfinished" />
@@ -3458,6 +3506,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_layers_publish.py" line="792" />
         <source>Layer '{}' published. Style '{}' already existed, so it stays as it is, not assigned to the layer.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers_publish.py" line="870" />
+        <source>WFS clients such as QGIS cannot read layer '{}' with these field names: {}. Rename them in QGIS (a to z, digits and _, a letter first), then publish again with Replace ticked.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -4168,7 +4221,7 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     </message>
     <message>
         <location filename="../../gui/tab_layers.py" line="1467" />
-        <source>No project layer matches '{}' by name.</source>
+        <source>No single project layer matches '{}' by name.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -4214,6 +4267,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../gui/tab_layers.py" line="1596" />
         <source>Style '{style}' already exists in '{workspace}'. Replacing it changes how every layer that uses it renders.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../gui/tab_layers.py" line="1732" />
+        <source>Its tile cache has no images, only {}. Add the layer as WMS.</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -4514,6 +4572,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../toolbelt/qgis_export.py" line="59" />
         <source>'{}' has no CRS. Set one in its layer properties first.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/qgis_export.py" line="113" />
+        <source>Exporting…</source>
         <translation type="unfinished" />
     </message>
     <message>
@@ -4968,6 +5031,36 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
         <translation type="unfinished" />
     </message>
     <message>
+        <location filename="../../toolbelt/sld.py" line="377" />
+        <source>'{}' is an image from a web service, or its source is missing. It has no data or style to send.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="557" />
+        <source>sizes in map units</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="558" />
+        <source>data-defined values</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="559" />
+        <source>symbol opacity</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="560" />
+        <source>dense fill patterns</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="566" />
+        <source>GeoServer draws '{}' without a part of its QGIS style: {}.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
         <location filename="../../toolbelt/sld.py" line="356" />
         <source>QGIS could not write all of it as SLD: {}.</source>
         <translation type="unfinished" />
@@ -4975,6 +5068,11 @@ The settings page opens next. Enter the URL, user name and password of your GeoS
     <message>
         <location filename="../../toolbelt/sld.py" line="362" />
         <source>QGIS exported no SLD for '{}'. Its symbology probably has no SLD equivalent.</source>
+        <translation type="unfinished" />
+    </message>
+    <message>
+        <location filename="../../toolbelt/sld.py" line="619" />
+        <source>GeoServer cannot draw these marker shapes: {}. Choose others in QGIS.</source>
         <translation type="unfinished" />
     </message>
 </context><context>

@@ -1,7 +1,8 @@
 #! python3  # noqa E265
 
 """
-The CRS half of publishing: what is refused, what is reprojected.
+Publishing up to the upload: which CRS is refused or reprojected, and the
+GeoPackage written while QGIS goes on.
 
 Usage from the repo root folder:
 
@@ -12,15 +13,23 @@ Usage from the repo root folder:
 
 import shutil
 import tempfile
+import threading
+import time
 from pathlib import Path
+from unittest.mock import patch
 
 from qgis.core import (
     QgsCoordinateReferenceSystem,
     QgsFeature,
     QgsGeometry,
     QgsPointXY,
+    QgsRasterFileWriterTask,
+    QgsVectorFileWriterTask,
     QgsVectorLayer,
 )
+from qgis.PyQt import sip
+from qgis.PyQt.QtCore import Qt, QTimer
+from qgis.PyQt.QtWidgets import QApplication, QProgressDialog, QPushButton, QWidget
 from qgis.testing import start_app, unittest
 
 from geoserver_manager.toolbelt.qgis_export import (
@@ -28,6 +37,7 @@ from geoserver_manager.toolbelt.qgis_export import (
     reprojection_target,
     require_crs,
 )
+from geoserver_manager.toolbelt.rest import Abandoned
 
 start_app()
 
@@ -38,6 +48,55 @@ def point_layer(crs="EPSG:4326", x=10.0, y=20.0):
     feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(x, y)))
     layer.dataProvider().addFeatures([feature])
     return layer
+
+
+def events_during(action):
+    """How often QGIS's event loop turned while action() ran: 0 is a freeze."""
+    turns = []
+    timer = QTimer()
+    timer.timeout.connect(lambda: turns.append(1))
+    timer.start(0)
+    action()
+    timer.stop()
+    return len(turns)
+
+
+def on_the_box(test, act):
+    """Make every export last until it is cancelled; act(box) once its box shows.
+    Returns a list that gets an entry when a writer has closed its file."""
+    closed = []
+
+    def endless(task):
+        steps = 0
+        while not task.isCanceled() and steps < 1000:  # 10 s
+            steps += 1
+            task.setProgress(steps % 100)
+            time.sleep(0.01)
+        time.sleep(0.05)
+        closed.append(task)
+        return False
+
+    for kind in (QgsVectorFileWriterTask, QgsRasterFileWriterTask):
+        name = kind.__name__
+        patcher = patch(f"qgis.core.{name}", type(name, (kind,), {"run": endless}))
+        patcher.start()
+        test.addCleanup(patcher.stop)
+
+    def look():
+        box = QApplication.activeModalWidget()
+        if isinstance(box, QProgressDialog):
+            timer.stop()
+            act(box)
+
+    timer = QTimer()
+    timer.timeout.connect(look)
+    timer.start(10)
+    test.addCleanup(timer.stop)
+    return closed
+
+
+def press_cancel(box):
+    box.findChild(QPushButton).click()
 
 
 CUSTOM = QgsCoordinateReferenceSystem.fromProj(
@@ -117,6 +176,87 @@ class TestExportToGeopackage(unittest.TestCase):
         # lon 10, lat 20 in Web Mercator
         self.assertAlmostEqual(point.x(), 1113194.91, places=1)
         self.assertAlmostEqual(point.y(), 2273030.93, places=1)
+
+    def with_fid(self, kind, values):
+        """Export a layer whose field "fid" holds these values; read the table."""
+        layer = QgsVectorLayer(f"Point?crs=EPSG:4326&field=fid:{kind}", "m", "memory")
+        for value in values:
+            feature = QgsFeature(layer.fields())
+            feature.setAttributes([value])
+            feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(10.0, 20.0)))
+            layer.dataProvider().addFeature(feature)
+        path = export_to_geopackage(layer, self.folder / f"{kind}.gpkg", "m")
+        written = QgsVectorLayer(f"{path}|layername=m", "check", "ogr")
+        return (
+            written.fields().names(),
+            [feature["fid"] for feature in written.getFeatures()],
+        )
+
+    def test_a_fid_that_cannot_be_the_key_stays_an_ordinary_field(self):
+        """GeoPackage's key is called "fid" too: a layer whose own fid repeats
+        (a merge, a split, a new feature) or holds text was refused."""
+        for kind, values in (("integer", [1, 1, 2]), ("string", ["a", "a", "b"])):
+            with self.subTest(kind=kind):
+                self.assertEqual(
+                    self.with_fid(kind, values), (["gsm_fid", "fid"], values)
+                )
+
+    def test_a_fid_that_can_be_the_key_is_the_key(self):
+        # The published features keep the ids they have in QGIS.
+        self.assertEqual(self.with_fid("integer", [2, 5, 17]), (["fid"], [2, 5, 17]))
+
+
+class TestWhileItWrites(unittest.TestCase):
+    """A long export froze QGIS until the file was written, with no way out."""
+
+    def setUp(self):
+        self.folder = Path(tempfile.mkdtemp(prefix="gsm_test_"))
+        self.addCleanup(shutil.rmtree, self.folder, True)
+
+    def export(self, **kwargs):
+        return export_to_geopackage(
+            point_layer(), self.folder / "a.gpkg", "a", **kwargs
+        )
+
+    def test_qgis_goes_on(self):
+        self.assertGreater(events_during(self.export), 0)
+
+    def test_cancel_on_the_box_ends_it(self):
+        seen = []
+
+        def cancel(box):
+            seen.append((box.labelText(), box.windowModality()))
+            press_cancel(box)
+
+        closed = on_the_box(self, cancel)
+        with self.assertRaises(Abandoned):
+            self.export()
+        self.assertEqual(len(closed), 1)  # the caller removes the folder now
+        # Modal for all of QGIS: nothing can change the layer meanwhile.
+        self.assertEqual(seen, [("Exporting…", Qt.WindowModality.ApplicationModal)])
+        self.assertIsNone(QApplication.activeModalWidget())
+
+    def test_it_ends_when_the_plugin_is_unloaded(self):
+        # The box goes with the dialog, and nobody can cancel any more.
+        dialog = QWidget()
+        on_the_box(self, lambda box: sip.delete(dialog))
+        with self.assertRaises(Abandoned):
+            self.export(parent=dialog)
+
+    def test_a_file_that_is_ready_after_an_unload_is_not_used(self):
+        """Its upload began in a dialog that was gone, and the file stayed."""
+        dialog, unloaded = QWidget(), threading.Event()
+
+        def unload(_box):
+            sip.delete(dialog)
+            unloaded.set()
+
+        on_the_box(self, unload)
+        with (
+            patch("qgis.core.QgsVectorFileWriterTask.run", lambda _: unloaded.wait(5)),
+            self.assertRaises(Abandoned),
+        ):
+            self.export(parent=dialog)
 
 
 if __name__ == "__main__":

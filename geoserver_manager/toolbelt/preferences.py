@@ -6,6 +6,7 @@ Plugin settings.
 
 # standard
 import json
+import os
 from dataclasses import asdict, dataclass, fields
 from urllib.parse import urlparse
 
@@ -14,8 +15,7 @@ from qgis.core import QgsApplication, QgsAuthMethodConfig, QgsSettings
 
 # package
 import geoserver_manager.toolbelt.log_handler as log_hdlr
-from geoserver_manager.__about__ import __title__, __version__
-from geoserver_manager.toolbelt.env_var_parser import EnvVarParser
+from geoserver_manager.__about__ import __title__
 
 # ############################################################################
 # ########## Classes ###############
@@ -27,13 +27,20 @@ PREFIX_ENV_VARIABLE = "QGIS_GEOSERVER_MANAGER_"
 AUTH_CFG_NAME = "GeoServer Manager"
 
 
+def env_flag(name: str, default: bool) -> bool:
+    """A boolean of the environment; an unset or unknown value is the default."""
+    value = os.environ.get(name, "").lower()
+    if value in ("1", "true", "yes", "on"):
+        return True
+    return False if value in ("0", "false", "no", "off") else default
+
+
 @dataclass
 class PlgSettingsStructure:
     """Plugin settings structure and defaults values."""
 
     # global
     debug_mode: bool = False
-    version: str = __version__
 
     # geoserver connection
     geoserver_url: str = ""
@@ -181,7 +188,7 @@ class PlgOptionsManager:
 
         # instanciate new settings object
         options = PlgSettingsStructure(*li_settings_values)
-        options.debug_mode = EnvVarParser.get_env_var(
+        options.debug_mode = env_flag(
             f"{PREFIX_ENV_VARIABLE}DEBUG_MODE", options.debug_mode
         )
 
