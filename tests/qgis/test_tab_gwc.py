@@ -11,6 +11,7 @@ Usage from the repo root folder:
 import xml.etree.ElementTree as ElementTree
 from unittest.mock import patch
 
+import requests
 from qgis.core import QgsCoordinateReferenceSystem
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
 from qgis.testing import start_app, unittest
@@ -889,6 +890,38 @@ class TestSeed(unittest.TestCase):
         self.assertEqual(posts[0][1], "/gwc/rest/seed/topp:states.json")
         self.assertEqual(posts[0][2]["json"]["seedRequest"]["type"], "seed")
         monitor.assert_called_once_with(STATES_ROW)
+
+    def test_a_start_whose_answer_is_lost_opens_the_monitor_too(self):
+        # The task can run already, and a second Start of the form ran it twice.
+        dlg = SyncDialog()
+        dlg.gs = FakeGS()
+        warnings, opened = [], []
+        dlg.show_warning_message = warnings.append
+        raw_rest = dlg._raw_rest
+
+        def lose(method, path, **kwargs):
+            if method == "post":
+                request = requests.Request("POST", path)
+                raise requests.exceptions.ReadTimeout(request=request)
+            return raw_rest(method, path, **kwargs)
+
+        class Accepting(ResourceFormDialog):
+            def exec(inner):
+                opened.append(inner)
+                return QDialog.DialogCode(len(opened) == 1)
+
+            def get_values(inner):
+                return dict(self.VALUES, type="seed")
+
+        with (
+            patch.object(tab_gwc, "ResourceFormDialog", Accepting),
+            patch.object(dlg, "_raw_rest", lose),
+            patch.object(dlg, "_show_seed_tasks") as monitor,
+        ):
+            dlg._seed_gwc_layer(STATES_ROW)
+        self.assertEqual(len(opened), 1)
+        monitor.assert_called_once_with(STATES_ROW)
+        self.assertIn("did not arrive", warnings[0])
 
     def test_a_truncate_from_the_seed_form_asks_first(self):
         # The row action's Truncate asked; the form's sent it straight away.

@@ -1111,13 +1111,22 @@ class GwcTabMixin:
             ),
         ):
             return
+
+        def start():
+            path, request = self._seed_path(name), self._seed_request(name, values)
+            try:
+                # TODO(#1): no seed in the library (row 59).
+                self._wait_for_save(lambda: self._raw_rest("post", path, json=request))
+            except Exception as error:
+                if not self._answer_lost(error):
+                    raise
+                # The task can run, and a second Start would run it twice: the
+                # task list opens, not the form.
+                self.show_warning_message(self._error_text(error))
+                self.log(self._logged_error(error), log_level=Qgis.MessageLevel.Warning)
+
         if self._run_action(
-            # TODO(#1): no seed in the library (row 59).
-            lambda: self._wait_for_save(
-                lambda: self._raw_rest(
-                    "post", self._seed_path(name), json=self._seed_request(name, values)
-                )
-            ),
+            start,
             translate("GwcTabMixin", "Failed to start the task on '{}'").format(name),
             form=dlg,
         ):

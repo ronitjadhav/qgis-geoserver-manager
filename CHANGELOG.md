@@ -153,6 +153,8 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
   message bar.
 - **Fixed.** A layer or a raster published from QGIS while another upload runs
   keeps its form, and says so there.
+- **Fixed.** When the answer to the **Start** of a tile cache task is lost, the
+  task list opens and shows if the task runs. A second **Start** ran it twice.
 - **Fixed.** When GeoServer takes a style but does not make it the default of
   the layer, the message says so. It said that the upload had failed.
 - **Fixed.** Every save of a SQL view's layer wrote its query again when the

@@ -561,7 +561,8 @@ Row actions:
   type it in the order QGIS uses: xmin, xmax, ymin, ymax. The plugin sends
   the area in the CRS of the gridset. A **Truncate** asks first, as the row
   action does. GeoWebCache runs the task in the background, and the task
-  list opens.
+  list opens. It also opens when the answer to **Start** is lost: look there
+  if the task runs, before you start it again.
 - **Tasks** shows the running tasks of the layer, refreshed every 2 seconds,
   with how many tiles are done. **Stop all** ends them.
 - **Truncate** (the eraser) deletes all the cached tiles, in every gridset

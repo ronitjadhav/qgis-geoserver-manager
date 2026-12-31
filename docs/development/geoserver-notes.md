@@ -625,7 +625,9 @@ carries a `TODO(#1)` comment at the call site.
   `kill_all=all` to `/seed/{layer}` stops them and answers GWC's HTML seed page. A
   gridSubset's `zoomStart`/`zoomStop` (published levels, either one alone too),
   `min`/`maxCachedLevel`, and `parameterFilters` of any kind survive an XML `PUT`. A
-  misspelt filter element is a bare 500 naming it.
+  misspelt filter element is a bare 500 naming it. The same `seedRequest` sent again
+  starts its tasks again (3.0.2 too). So a lost answer opens the task list, not the
+  form.
 - **Other style formats, rename and usage** (row 58, measured on 2.28.5): CSS, YSLD
   and MBStyle each need their extension. Without it, GeoServer answers 500 "No such
   style handler". Their bodies read and write at `{style}.css` / `.ysld` /
