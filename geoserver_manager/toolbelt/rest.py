@@ -43,9 +43,14 @@ def summarise_body(text):
     text.
     """
     limit = 300
-    text = (text or "").strip()
-    if not text:
-        return ""
+    text = text or ""
+    try:
+        # GeoServer names no charset for a text, and `requests` then reads its
+        # UTF-8 as Latin-1. A text that was read right does not decode here.
+        text = text.encode("latin-1").decode("utf-8")
+    except UnicodeError:
+        pass
+    text = text.strip()  # after that: strip() takes the last byte of "à" too
     if text.startswith("<"):
         reason = ows_exception(text)
         if reason:

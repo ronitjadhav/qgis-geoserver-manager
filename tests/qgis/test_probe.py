@@ -184,6 +184,7 @@ class FakeGeoServerCase(unittest.TestCase):
 
         cls.seen = []  # (Proxy-Authorization, absolute URL) of each proxied GET
         cls.proxy_login = None  # "user:password" the proxy asks for, or None
+        cls.elsewhere = 404  # the answer outside /geoserver
 
         def basic(login):
             return "Basic " + base64.b64encode(login.encode()).decode()
@@ -211,6 +212,10 @@ class FakeGeoServerCase(unittest.TestCase):
                         self.reply(407, headers=[("Proxy-Authenticate", "Basic")])
                         return
                     path = path[len("http://gs.rv4.invalid") :]
+                if path.startswith("/down/"):  # nginx, with GeoServer stopped
+                    cls.seen.append((None, path))
+                    self.reply(502, b"<html><title>502 Bad Gateway</title></html>")
+                    return
                 path, _, query = path.partition("?")
                 account = self.headers.get("Authorization")
                 if path.startswith("/geoserver/rest/"):
@@ -231,7 +236,7 @@ class FakeGeoServerCase(unittest.TestCase):
                 elif path == "/geoserver/":
                     self.reply(302, headers=[("Location", "/geoserver/index.html")])
                 else:
-                    self.reply(404, b"<html><title>Not Found</title></html>")
+                    self.reply(cls.elsewhere, b"<html><title>Not here</title></html>")
 
             def log_message(self, *args):
                 pass
@@ -249,6 +254,7 @@ class FakeGeoServerCase(unittest.TestCase):
     def setUp(self):
         self.seen.clear()
         type(self).proxy_login = None
+        type(self).elsewhere = 404
         without_proxy_variables(self)
 
     def check(self, url, auth=("admin", "geoserver")):
@@ -290,6 +296,19 @@ class TestConnectionCheck(FakeGeoServerCase):
         self.assertEqual(status, "Not a GeoServer REST endpoint")
         self.assertNotIn("answers at", message)
         self.assertEqual(self.check(f"{self.base}/other")[0], "HTTP error 404")
+
+    def test_a_stopped_geoserver_behind_a_web_server_is_not_a_wrong_url(self):
+        status, message = self.check(f"{self.base}/down/geoserver")
+        self.assertEqual(status, "GeoServer not available")
+        self.assertIn("HTTP 502", message)
+        self.assertNotIn("Check the URL", message)
+        self.assertEqual(len(self.seen), 1)  # no other address was tried
+
+    def test_a_balancer_that_serves_only_geoserver_still_gives_the_base_url(self):
+        type(self).elsewhere = 503
+        status, message = self.check(self.base)
+        self.assertEqual(status, "Not the base URL")
+        self.assertIn(f"{self.base}/geoserver", message)
 
     # G3-2
     def test_a_proxy_that_refuses_is_named_and_its_reason_logged(self):

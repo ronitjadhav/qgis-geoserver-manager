@@ -18,12 +18,30 @@ from the server. Server-wide settings it changes are restored.
 """
 
 import os
+import tempfile
 import time
 from contextlib import ExitStack, contextmanager
+from pathlib import Path
 from unittest.mock import patch
 
 import requests
-from qgis.core import QgsProject
+from qgis.core import (
+    Qgis,
+    QgsCoordinateReferenceSystem,
+    QgsFeature,
+    QgsGeometry,
+    QgsMapRendererParallelJob,
+    QgsMapSettings,
+    QgsMarkerSymbol,
+    QgsPointXY,
+    QgsProject,
+    QgsRasterLayer,
+    QgsRectangle,
+    QgsSimpleMarkerSymbolLayer,
+    QgsVectorLayer,
+)
+from qgis.PyQt.QtCore import QCoreApplication, QSize, Qt
+from qgis.PyQt.QtGui import QImage
 from qgis.PyQt.QtWidgets import QCheckBox, QDialog, QSpinBox
 from qgis.testing import start_app, unittest
 
@@ -41,6 +59,8 @@ from geoserver_manager.gui import (
 )
 from geoserver_manager.toolbelt.dependencies import ensure_dependencies
 from tests.qgis.sync_dialog import FakePrefs, SyncDialog
+from tests.qgis.test_sld import drawn_by, hatched
+from tests.qgis.test_tab_coveragestores import write_placed_raster
 
 start_app()
 
@@ -49,6 +69,9 @@ URL = os.environ.get("GSM_LIVE_URL", "").rstrip("/")
 # a database (GeoServer Cloud's pgconfig) has them elsewhere.
 SHAPES = os.environ.get("GSM_LIVE_SHAPES", "file:data/sf")
 DEM = os.environ.get("GSM_LIVE_DEM", "file:data/sf/sfdem.tif")
+# With such a catalog an upload stays with GeoServer Cloud's REST service: WMS
+# and WFS cannot open it.
+needs_shared_files = unittest.skipIf(DEM.startswith("file:///"), "no shared files")
 AUTH = ("admin", "geoserver")
 WS = "gsm_live"
 LAYER = f"{WS}:archsites"
@@ -109,6 +132,35 @@ def fill(form, values):
             widget.setValue(value)
         else:
             form.set_values({key: value})
+
+
+def box_layer(west, field="kind"):
+    """A memory layer with one box in the western half of the world."""
+    layer = QgsVectorLayer(
+        f"Polygon?crs=EPSG:4326&field={field}:string", "Live boxes", "memory"
+    )
+    box = QgsFeature(layer.fields())
+    box.setGeometry(QgsGeometry.fromRect(QgsRectangle(west, -80, west + 45, 80)))
+    box.setAttributes(["a value"])  # GeoServer leaves an empty one out of the GML
+    layer.dataProvider().addFeature(box)
+    return layer
+
+
+def relief_layer(west, folder):
+    """A GeoTIFF of the world, 45 degrees a pixel, bright from `west` on."""
+    from osgeo import gdal, osr
+
+    gdal.UseExceptions()
+    path = os.path.join(folder, f"relief{west}.tif")
+    dataset = gdal.GetDriverByName("GTiff").Create(path, 8, 4, 1, gdal.GDT_Byte)
+    dataset.SetGeoTransform((-180, 45, 0, 90, 0, -45))
+    srs = osr.SpatialReference()
+    srs.ImportFromEPSG(4326)
+    dataset.SetProjection(srs.ExportToWkt())
+    dataset.GetRasterBand(1).Fill(40)
+    dataset.GetRasterBand(1).WriteRaster((west + 180) // 45, 0, 1, 4, b"\xfa" * 4)
+    dataset = None  # writes the file
+    return QgsRasterLayer(path, "Live relief")
 
 
 class Forms:
@@ -192,6 +244,8 @@ class TestLiveGeoServer(unittest.TestCase):
             cls.rest(
                 "delete", f"workspaces/{WS}", params={"recurse": "true"}, accept=404
             )
+            # GeoServer keeps the files publish() sent.
+            cls.rest("delete", f"resource/data/{WS}", accept=404)
             cls.drop_gridset()
             for path, settings in cls.server.items():
                 cls.rest("put", path, json=settings)
@@ -552,23 +606,120 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(layer["defaultStyle"]["name"], f"{WS}:live_pushed")
         self.assertEqual(self.lists(f"layers/{LAYER}.json", "layer"), kept)
 
+    def push_from_qgis(self, name, layer, **values):
+        """The Layers tab's Style from QGIS, from this layer; the map after it."""
+        layer.setName(name)
+        QgsProject.instance().addMapLayer(layer)
+        self.added_to_qgis.append(layer)
+        with answering(values) as forms:
+            self.dlg._style_from_qgis(self.row("Layers", name))
+        self.assertIs(forms.shown[0]["qgis_layer"], layer)
+        self.assertEqual(len(self.said()), 1)
+        answer = requests.get(
+            f"{URL}/{WS}/wms",
+            params={
+                "service": "WMS",
+                "version": "1.1.1",
+                "request": "GetMap",
+                "layers": f"{WS}:{name}",
+                "styles": f"{WS}:{values['style']}",
+                "srs": "EPSG:26713",
+                "bbox": "589000,4913000,609000,4929000",
+                "width": 250,
+                "height": 200,
+                "format": "image/png",
+                "transparent": "true",
+            },
+            auth=AUTH,
+            timeout=60,
+        )
+        self.assertEqual(answer.headers["content-type"], "image/png", answer.text)
+        image = QImage.fromData(answer.content)
+        return [
+            image.pixelColor(x, y).alpha()
+            for x in range(image.width())
+            for y in range(image.height())
+        ]
+
+    def test_36b_push_a_hatch_with_the_layers_opacity(self):
+        """GeoServer drew nothing of a hatch, and the layer's opacity was lost."""
+        table = {"featureType": {"name": "restricted", "srs": "EPSG:26713"}}
+        path = f"workspaces/{WS}/datastores/shapes/featuretypes.json"
+        self.rest("post", path, json=table)
+        symbol = hatched(45)
+        symbol.symbolLayer(0).setLineWidth(1)
+        drawn = self.push_from_qgis(
+            "restricted", drawn_by(symbol, opacity=0.5), style="live_hatch"
+        )
+        self.assertAlmostEqual(max(drawn), 128, delta=3)
+        share = sum(alpha > 0 for alpha in drawn) / len(drawn)
+        self.assertGreater(share, 0.02)
+
+    def test_36c_push_every_marker_shape_there_is(self):
+        """One shape GeoServer does not know, and the whole map is an error."""
+        symbol = QgsMarkerSymbol()
+        for shape in Qgis.MarkerShape:
+            marker = QgsSimpleMarkerSymbolLayer(shape, 4)
+            try:
+                tab_layers.layer_to_sld(drawn_by(QgsMarkerSymbol([marker.clone()])))
+            except RuntimeError:
+                continue  # refused by its name
+            symbol.appendSymbolLayer(marker)
+        self.assertGreater(symbol.symbolLayerCount(), 20)
+        drawn = self.push_from_qgis(
+            "archsites", drawn_by(symbol), style="live_marks", set_default=False
+        )
+        self.assertEqual(max(drawn), 255)
+
     def test_37_add_the_layer_to_qgis(self):
         for protocol in ("WFS", "WMS", "WMTS"):
             with self.subTest(protocol=protocol):
-                before = set(QgsProject.instance().mapLayers())
-                with answering({"protocol": protocol}):
-                    self.dlg._add_layer_to_qgis(self.row("Layers", "archsites"))
-                self.said()
-                added = [
-                    layer
-                    for layer_id, layer in QgsProject.instance().mapLayers().items()
-                    if layer_id not in before
-                ]
-                self.added_to_qgis.extend(added)
-                self.assertEqual(len(added), 1)
-                self.assertTrue(added[0].isValid())
+                layer = self.add_to_qgis("archsites", protocol)
                 if protocol == "WFS":
-                    self.assertGreater(added[0].featureCount(), 0)
+                    self.assertGreater(layer.featureCount(), 0)
+
+    def test_37b_a_wms_is_drawn_whatever_the_projects_crs_is(self):
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        # GeoServer lists EPSG:6933 in its capabilities, and cannot decode it.
+        for own, images in (("EPSG:3857",) * 2, ("EPSG:6933", "EPSG:4326")):
+            with self.subTest(crs=own):
+                crs = QgsCoordinateReferenceSystem(own)
+                project.setCrs(crs)
+                layer = self.add_to_qgis("archsites", "WMS")
+                self.assertEqual(layer.crs().authid(), images)
+                self.assertTrue(self.draws(layer, crs))
+
+    def draws(self, layer, crs):
+        """Whether QGIS draws anything of the layer on a map in this CRS."""
+        settings = QgsMapSettings()
+        settings.setLayers([layer])
+        settings.setDestinationCrs(crs)
+        settings.setExtent(settings.layerExtentToOutputExtent(layer, layer.extent()))
+        settings.setOutputSize(QSize(60, 60))
+        settings.setBackgroundColor(Qt.GlobalColor.transparent)
+        job = QgsMapRendererParallelJob(settings)
+        job.start()
+        while job.isActive():
+            QCoreApplication.processEvents()
+        image = job.renderedImage()
+        points = [(x, y) for x in range(60) for y in range(60)]
+        return any(image.pixelColor(*at).alpha() for at in points)
+
+    def add_to_qgis(self, name, protocol):
+        before = set(QgsProject.instance().mapLayers())
+        with answering({"protocol": protocol}):
+            self.dlg._add_layer_to_qgis(self.row("Layers", name))
+        self.said()
+        added = [
+            layer
+            for layer_id, layer in QgsProject.instance().mapLayers().items()
+            if layer_id not in before
+        ]
+        self.added_to_qgis.extend(added)
+        self.assertEqual(len(added), 1)
+        self.assertTrue(added[0].isValid())
+        return added[0]
 
     def features(self, **params):
         """The SQL view's features over WFS, or GeoServer's refusal."""
@@ -623,6 +774,13 @@ class TestLiveGeoServer(unittest.TestCase):
         box = self.view()["latLonBoundingBox"]
         self.assertTrue(7 < box["minx"] < box["maxx"] < 8, box)
 
+    def test_38b_add_the_new_layer_to_qgis(self):
+        # Published after test_37 read the workspace's capabilities: QGIS kept
+        # those and did not find it.
+        for protocol in ("WFS", "WMS", "WMTS"):
+            with self.subTest(protocol=protocol):
+                self.add_to_qgis("live_view", protocol)
+
     def test_39_edit_the_sql_view(self):
         # As the web interface can leave it: another client's metadata entry,
         # a second geometry column and a parameter without a validator. The
@@ -668,6 +826,35 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(sorted(g["name"] for g in view["geometry"]), ["geom", "geom2"])
         # Still no validator: a date passes, as before the edit.
         self.dated_features_are_served()
+
+    def publish_from_qgis(self, layer):
+        """Publish a layer of the project under its own name."""
+        QgsProject.instance().addMapLayer(layer)
+        self.added_to_qgis.append(layer)
+
+        def pick(form):
+            fill(form, {"source": "A layer from this QGIS project"})
+            form.get_widget("qgis_layer").setLayer(layer)
+            return {"workspace": WS, "name": layer.name(), "with_style": False}
+
+        with answering(pick):
+            self.dlg._publish_layer()
+        self.assertEqual(len(self.said()), 1)
+
+    def test_39a_publish_a_merged_layer(self):
+        # Its "fid" repeats, and GeoPackage has a key of that name.
+        layer = QgsVectorLayer(
+            "Point?crs=EPSG:4326&field=fid:integer", "merged", "memory"
+        )
+        for fid in (1, 1, 2):
+            feature = QgsFeature(layer.fields())
+            feature.setAttributes([fid])
+            feature.setGeometry(QgsGeometry.fromPointXY(QgsPointXY(7.0, 46.0)))
+            layer.dataProvider().addFeature(feature)
+        self.publish_from_qgis(layer)
+        path = f"workspaces/{WS}/datastores/merged/featuretypes/merged.json"
+        attributes = self.get(path)["featureType"]["attributes"]["attribute"]
+        self.assertEqual([each["name"] for each in attributes], ["geom", "fid"])
 
     def test_39b_a_sql_geoserver_cannot_run_is_put_back(self):
         # The refusal brings the form back with the typed query; the user
@@ -743,15 +930,19 @@ class TestLiveGeoServer(unittest.TestCase):
     def gwc_xml(self):
         return self.dlg._raw_rest("get", self.dlg._gwc_layer_path(LAYER, "xml")).text
 
-    def tile(self):
-        """Whether GeoWebCache served zoom 0's western tile from its cache."""
+    def tile_answer(self, layer, image="png"):
+        """GeoWebCache's answer for zoom 0's western tile."""
         answer = requests.get(
-            f"{URL}/gwc/service/tms/1.0.0/{LAYER}@EPSG:4326@png/0/0/0.png",
+            f"{URL}/gwc/service/tms/1.0.0/{layer}@EPSG:4326@{image}/0/0/0.{image}",
             auth=AUTH,
             timeout=60,
         )
         answer.raise_for_status()
-        return answer.headers.get("geowebcache-cache-result")
+        return answer
+
+    def tile(self, layer=LAYER):
+        """Whether GeoWebCache served that tile from its cache."""
+        return self.tile_answer(layer).headers.get("geowebcache-cache-result")
 
     def test_50_edit_the_cached_layer(self):
         with answering({"expire_cache": 60, "meta_width": 2}):
@@ -796,11 +987,16 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertIn(LAYER, self.dlg._gwc_layer_names())
 
     def test_54_add_a_gridset(self):
-        with answering(
-            {"name": GRIDSET, "epsg": "26713", "levels": 10, "tile_size": 256}
-        ):
-            self.dlg._add_gridset()
-        self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' created."])
+        for epsg in ("3035", "26713"):  # the north first, the east first
+            self.drop_gridset()
+            with answering(
+                {"name": GRIDSET, "epsg": epsg, "levels": 10, "tile_size": 256}
+            ):
+                self.dlg._add_gridset()
+            self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' created."])
+            self.banners.clear()
+            crs = QgsCoordinateReferenceSystem(f"EPSG:{epsg}")
+            self.assertTrue(self.dlg._gridset_fits(GRIDSET, crs), epsg)
         xml = self.dlg._raw_rest("get", self.dlg._gridset_path(GRIDSET)).text
         self.assertIn("<number>26713</number>", xml)
         resolutions = xml[xml.index("<resolutions>") : xml.index("</resolutions>")]
@@ -811,8 +1007,9 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(forms.shown[0]["gridset"], GRIDSET)
         self.assertEqual(forms.shown[0]["srs"], "EPSG:26713")
 
-    def cache_in(self, gridsets):
-        with answering({"gridsets": [[name, None, None] for name in gridsets]}):
+    def cache_in(self, gridsets, **more):
+        gridsets = [[name, None, None] for name in gridsets]
+        with answering({"gridsets": gridsets, **more}):
             self.dlg._show_gwc_layer_info(self.row("Tile Cache", LAYER))
         self.said()
         self.banners.clear()
@@ -847,8 +1044,15 @@ class TestLiveGeoServer(unittest.TestCase):
         # Deleted in use, it would turn the WMTS capabilities into a 400.
         self.assertFalse(self.gone_gwc(GRIDSET))
 
+    def test_55b_a_wmts_asks_for_what_the_tile_cache_has(self):
+        # PNG in EPSG:900913 gave a valid layer that drew nothing.
+        self.cache_in([GRIDSET], formats=["image/jpeg"])
+        layer = self.add_to_qgis("archsites", "WMTS")
+        self.assertEqual(layer.crs().authid(), "EPSG:26713")
+        self.assertTrue(self.draws(layer, layer.crs()))
+
     def test_56_an_unused_gridset_is_deleted(self):
-        self.cache_in(["EPSG:4326", "EPSG:900913"])
+        self.cache_in(["EPSG:4326", "EPSG:900913"], formats=["image/png", "image/jpeg"])
         self.dlg._delete_gridset(GRIDSET)
         self.assertEqual(self.said(), [f"Gridset '{GRIDSET}' deleted."])
         self.assertTrue(self.gone_gwc(GRIDSET))
@@ -878,6 +1082,14 @@ class TestLiveGeoServer(unittest.TestCase):
         layer = self.get(f"layers/{WS}:dem_layer.json")["layer"]
         self.assertEqual(layer["type"], "RASTER")
 
+    def test_61b_publish_a_raster_placed_by_the_file_beside_it(self):
+        # GeoServer gets the .tif alone: without a position it answered 500.
+        with tempfile.TemporaryDirectory(prefix="gsm_test_") as folder:
+            path = write_placed_raster(Path(folder) / "placed.tif")
+            self.publish_from_qgis(QgsRasterLayer(str(path), "placed", "gdal"))
+        path = f"workspaces/{WS}/coveragestores/placed/coverages/placed.json"
+        self.assertEqual(self.get(path)["coverage"]["srs"], "EPSG:4326")
+
     def test_62_read_the_coverage(self):
         with answering(None) as forms:
             self.dlg._show_coverages(self.row("Coverage Stores", "dem"))
@@ -893,9 +1105,136 @@ class TestLiveGeoServer(unittest.TestCase):
         self.assertEqual(store["description"], "edited live")
         self.assertEqual(store["url"], DEM)
 
+    def add_coverage_store(self, name):
+        store = {"name": name, "type": "GeoTIFF", "enabled": True, "url": DEM}
+        store["workspace"] = {"name": WS}
+        path = f"workspaces/{WS}/coveragestores.json"
+        self.rest("post", path, json={"coverageStore": store})
+
+    def test_63a_edit_and_delete_a_store_with_a_space(self):
+        # GeoServer Cloud answers "%20" in a path with a 400 (3.0.2) or a 500.
+        path = f"workspaces/{WS}/coveragestores/my dem.json"
+        self.add_coverage_store("my dem")
+        with answering({"description": "edited live"}):
+            self.dlg._show_coverage_store_info(self.row("Coverage Stores", "my dem"))
+        self.assertEqual(len(self.said()), 1)
+        self.assertEqual(self.get(path)["coverageStore"]["description"], "edited live")
+        self.banners.clear()
+        self.dlg._delete_selected_coverage_stores(
+            [self.row("Coverage Stores", "my dem")]
+        )
+        self.assertEqual(len(self.said()), 1)
+        self.assertTrue(self.gone(path))
+
+    def test_63b_a_plus_sign_deletes_its_own_store(self):
+        # GeoServer reads "+" in a path as a space, so "a b" went instead.
+        if self.dlg.gs_cloud:
+            self.skipTest("GeoServer Cloud refuses a quoted sign in a path")
+        for name in ("a b", "a+b"):
+            self.add_coverage_store(name)
+        self.dlg._delete_selected_coverage_stores([self.row("Coverage Stores", "a+b")])
+        self.assertEqual(len(self.said()), 1)
+        self.assertFalse(self.gone(f"workspaces/{WS}/coveragestores/a%20b.json"))
+        self.assertTrue(self.gone(f"workspaces/{WS}/coveragestores/a%2Bb.json"))
+
     def test_64_reset_the_coverage_store(self):
         self.dlg._reset_coverage_store(self.row("Coverage Stores", "dem"))
         self.assertEqual(len(self.said()), 1)
+
+    # -- Layers of the QGIS project ------------------------------------------
+
+    def publish(self, layer, **answers):
+        """Upload a layer of the project through the form of the Layers tab."""
+        QgsProject.instance().addMapLayer(layer)
+        self.added_to_qgis.append(layer)
+        with answering({"workspace": WS, "with_style": False, **answers}):
+            self.dlg._publish_layer(layer=layer)
+
+    @needs_shared_files
+    def test_65_replace_the_data_of_a_layer(self):
+        """The old data must leave the tile cache: GeoServer keeps it there."""
+        with tempfile.TemporaryDirectory() as folder:
+            for title, old, new, path, image in (
+                (
+                    "Live boxes",
+                    box_layer(-180),
+                    box_layer(-90),
+                    "datastores/{0}/featuretypes/{0}.json",
+                    "png",
+                ),
+                (
+                    "Live relief",
+                    relief_layer(-180, folder),
+                    relief_layer(-90, folder),
+                    "coveragestores/{0}/coverages/{0}.json",
+                    "jpeg",  # GeoServer Cloud caches a raster in no other format
+                ),
+            ):
+                with self.subTest(title):
+                    self.banners.clear()
+                    name = title.replace(" ", "_")  # what the form suggests
+                    self.publish(old)
+                    tiles = [self.tile_answer(f"{WS}:{name}", image) for _ in range(2)]
+                    self.publish(new, replace=True)
+                    self.assertEqual(len(self.said()), 2)
+                    tiles.append(self.tile_answer(f"{WS}:{name}", image))
+                    self.assertEqual(
+                        [
+                            tile.headers["geowebcache-cache-result"]
+                            for tile in tiles[1:]
+                        ],
+                        ["HIT", "MISS"],
+                    )
+                    self.assertNotEqual(tiles[2].content, tiles[0].content)
+                    # GeoServer resets a raster's title: the form sent it again.
+                    (resource,) = self.get(
+                        f"workspaces/{WS}/{path.format(name)}"
+                    ).values()
+                    self.assertEqual(resource["title"], title)
+
+    @needs_shared_files
+    def test_66_a_field_name_wfs_cannot_write_is_named(self):
+        for field, refused in (("Pop 2020", True), ("Pop_é", False)):
+            with self.subTest(field):
+                self.banners.clear()
+                self.publish(box_layer(-90, field), name="fields", replace=True)
+                warnings = [text for level, text in self.banners if level != "ok"]
+                self.assertEqual([field in text for text in warnings], [True] * refused)
+                answer = requests.get(
+                    f"{URL}/wfs",
+                    params={
+                        "service": "WFS",
+                        "version": "2.0.0",
+                        "request": "GetFeature",
+                        "typeNames": f"{WS}:fields",
+                    },
+                    auth=AUTH,
+                    timeout=60,
+                )
+                self.assertEqual("ExceptionReport" in answer.text, refused, answer.text)
+
+    @needs_shared_files
+    def test_67_publish_two_layers_with_replace(self):
+        """The one GeoServer has keeps its title, the new one brings its own."""
+        path = f"workspaces/{WS}/datastores/{{0}}/featuretypes/{{0}}.json"
+        self.rest(
+            "put",
+            path.format("Live_boxes"),
+            json={"featureType": {"title": "Edited on the server"}},
+        )
+        layers = [box_layer(-180), box_layer(-90)]
+        layers[1].setName("Live new boxes")
+        QgsProject.instance().addMapLayers(layers)
+        self.added_to_qgis.extend(layers)
+        with answering({"workspace": WS, "with_style": False, "replace": True}):
+            self.dlg._publish_layers(layers)
+        self.assertIn("2 layer(s) published.", self.said())
+        for name, title in (
+            ("Live_boxes", "Edited on the server"),
+            ("Live_new_boxes", "Live new boxes"),
+        ):
+            answer = self.get(path.format(name))["featureType"]
+            self.assertEqual(answer["title"], title)
 
     # -- Server --------------------------------------------------------------
 

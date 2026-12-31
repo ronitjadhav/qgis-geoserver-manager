@@ -60,25 +60,13 @@ def icon_colours(palette):
 def hint_colour(palette):
     """Colour for secondary text: descriptions, field hints.
 
-    `PlaceholderText` is the role Qt itself uses for text that should read as
-    subdued without disappearing, and every QGIS theme sets it. Qt's default
-    is the text colour at half alpha, which a stylesheet's #rrggbb would
-    drop, so the colour comes back already blended over the window colour.
+    The window's text at 60 %. Not `PlaceholderText`: QGIS's dark themes set
+    that role for their input boxes, and on the window it was invisible.
     """
-    colour = palette.color(QPalette.ColorRole.PlaceholderText)
-    if not colour.isValid() or colour.alpha() == 0:
-        # Older styles leave it unset; the disabled text colour is the next
-        # best thing and is always defined.
-        colour = palette.color(
-            QPalette.ColorGroup.Disabled, QPalette.ColorRole.WindowText
-        )
-    window = palette.color(QPalette.ColorRole.Window)
-    alpha = colour.alphaF()
+    text = palette.color(QPalette.ColorRole.WindowText).getRgb()[:3]
+    window = palette.color(QPalette.ColorRole.Window).getRgb()[:3]
     return QColor(
-        *(
-            round(alpha * ink + (1 - alpha) * paper)
-            for ink, paper in zip(colour.getRgb()[:3], window.getRgb()[:3])
-        )
+        *(round(0.6 * ink + 0.4 * paper) for ink, paper in zip(text, window))
     ).name()
 
 

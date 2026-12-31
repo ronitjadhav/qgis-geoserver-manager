@@ -278,6 +278,17 @@ def probe(url, auth, verify_tls, proxies=None):
                 "{base}. Put that address in Settings.",
             ).format(url=url, base=base),
         )
+    if code in (502, 503, 504):
+        # A web server or a load balancer answered for GeoServer.
+        return (
+            translate("ConnectionProbe", "GeoServer not available"),
+            translate(
+                "ConnectionProbe",
+                "The web server at {url} does not reach GeoServer behind it (HTTP "
+                "{code}). GeoServer is stopped, busy or still starting. Try again in "
+                "a few minutes.",
+            ).format(code=code, url=url),
+        )
     if 300 <= code < 400 and response.headers.get("Location"):
         target = urljoin(endpoint, response.headers["Location"])
         if target.endswith(ENDPOINT):

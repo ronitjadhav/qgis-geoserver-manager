@@ -13,12 +13,13 @@ Usage from the repo root folder:
 import sys
 import time
 from contextlib import ExitStack, contextmanager
+from types import SimpleNamespace
 from unittest.mock import patch
 
 from qgis.PyQt.QtCore import QCoreApplication, Qt, QTranslator
-from qgis.PyQt.QtGui import QColor, QPalette
+from qgis.PyQt.QtGui import QColor, QGuiApplication, QPalette
 from qgis.PyQt.QtTest import QTest
-from qgis.PyQt.QtWidgets import QApplication
+from qgis.PyQt.QtWidgets import QApplication, QMainWindow
 from qgis.testing import start_app, unittest
 
 from geoserver_manager.gui import dlg_main
@@ -130,22 +131,23 @@ class TestThemeColours(unittest.TestCase):
         self.assertIsNone(status_colour("neutral", LIGHT))
         self.assertIsNone(status_colour("anything else", DARK))
 
-    def test_hint_text_is_visible_without_shouting(self):
-        for palette, name in ((LIGHT, "light"), (DARK, "dark")):
-            background = palette.color(QPalette.ColorRole.Window)
-            ratio = contrast_ratio(hint_colour(palette), background)
-            self.assertGreater(ratio, 1.5, f"hint on {name} is {ratio:.1f}:1")
-
-    def test_a_half_alpha_placeholder_is_blended_not_drawn_as_the_text(self):
-        # Qt's default: the text at alpha 128, which #rrggbb drew as the text.
-        for window, text in (("#f0f0f0", "#202020"), ("#232629", "#eff0f1")):
-            palette = palette_for(window, text)
-            placeholder = QColor(text)
-            placeholder.setAlpha(128)
-            palette.setColor(QPalette.ColorRole.PlaceholderText, placeholder)
-            hint = hint_colour(palette)
-            self.assertNotEqual(hint, QColor(text).name())
-            self.assertGreaterEqual(contrast_ratio(hint, window), 3.0, hint)
+    def test_hint_text_is_readable_in_every_theme_of_qgis(self):
+        """Their dark themes colour the placeholder for the input boxes. The
+        help text took it, and was at 1.0:1 and 1.7:1 on the form."""
+        for theme, text, window, placeholder, form in (
+            # the palette, then the background the theme's style sheet paints
+            ("default", "#000000", "#efefef", "#80000000", "#efefef"),
+            ("Night Mapping", "#aaaaaa", "#535353", "#535353", "#323232"),
+            ("Blend of Gray", "#0e0e0e", "#373737", "#727272", "#727272"),
+        ):
+            with self.subTest(theme=theme):
+                palette = palette_for(window, text)
+                palette.setColor(
+                    QPalette.ColorRole.PlaceholderText, QColor(placeholder)
+                )
+                ratio = contrast_ratio(hint_colour(palette), form)
+                self.assertGreaterEqual(ratio, 3.0)
+                self.assertLess(ratio, contrast_ratio(text, form))  # secondary
 
     def test_contrast_ratio_matches_the_wcag_extremes(self):
         self.assertAlmostEqual(contrast_ratio("#000000", "#ffffff"), 21.0, places=1)
@@ -538,6 +540,8 @@ class TestWindowTitleAndEnter(unittest.TestCase):
 
     def test_the_title_names_the_server_while_connected(self):
         class FakeGS:
+            rest_service = SimpleNamespace(rest_client=SimpleNamespace())
+
             def get_workspaces(inner):
                 return ([], 200)
 
@@ -684,6 +688,86 @@ class TestSortableColumns(unittest.TestCase):
         self.assertEqual(self.dlg._current_page, 0)
 
 
+class TestTheListKeepsItsPlace(unittest.TestCase):
+    """A save, a delete, F5 and an upload load the same list again. Each went
+    back to page 1, and all but the first two emptied the search."""
+
+    def setUp(self):
+        self.dlg = SyncDialog()
+        self.dlg.gs = object()
+        self.dlg.gs_connection = ("http://one/geoserver", True, "admin", "x")
+        self.rows = [[f"road{n:02}", "topp"] for n in range(50)]
+        for _label, _icon, loader in self.dlg.TABS:
+            setattr(self.dlg, loader, self.load)
+        self.dlg.navList.setCurrentRow(0)
+        self.dlg._reload_current_tab()
+
+    def load(self):
+        self.dlg._setup_table(["Name", "Workspace"])
+        self.dlg._populate_rows([list(row) for row in self.rows])
+
+    def go_to_page_2(self, search="road"):
+        self.dlg.searchBox.setText(search)
+        self.dlg._apply_filter()
+        self.dlg._page_next()
+        self.dlg.resultsTable.selectRow(3)
+
+    def place(self):
+        selected = [row[0] for row in self.dlg._get_selected_rows()]
+        return self.dlg.searchBox.text(), self.dlg._current_page, selected
+
+    def test_the_same_list_again(self):
+        self.go_to_page_2()
+        self.load()  # after a save
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+        self.dlg._reload_current_tab()  # F5, an upload, a pushed style
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+
+    def test_the_row_is_found_by_name_and_the_page_exists(self):
+        self.go_to_page_2()
+        del self.rows[0]  # deleted by someone else: road24 is in its place now
+        self.load()
+        self.assertEqual(self.place(), ("road", 1, ["road23"]))
+        del self.rows[22]
+        self.load()
+        self.assertEqual(self.place(), ("road", 1, []))
+        del self.rows[5:]
+        self.load()
+        self.assertEqual(self.place(), ("road", 0, []))
+
+    def test_a_save_that_changes_the_second_column_keeps_the_row(self):
+        """The default mark of a workspace, the summary of a server setting."""
+        self.rows = [["topp", "No"], ["sf", "Yes"]]
+        self.load()
+        self.dlg.resultsTable.selectRow(0)
+        self.rows = [["topp", "Yes"], ["sf", "No"]]
+        self.load()
+        self.assertEqual(self.place()[2], ["topp"])
+
+    def test_the_same_name_in_another_workspace_is_another_row(self):
+        """Deleted in one, it must not be selected in the other for a Del key."""
+        self.dlg._extra_click_callbacks = {"Workspace": print}
+        self.rows = [["roads", "topp"], ["roads", "sf"]]
+        self.load()
+        self.dlg.resultsTable.selectRow(0)
+        del self.rows[0]
+        self.load()
+        self.assertEqual(self.place()[2], [])
+
+    def test_another_tab_server_or_account_starts_anew(self):
+        self.go_to_page_2()
+        self.dlg.navList.setCurrentRow(1)
+        self.assertEqual(self.place(), ("", 0, []))
+        for connection in (
+            ("http://two/geoserver", True, "admin", "x"),
+            ("http://two/geoserver", True, "guest", "x"),
+        ):
+            self.go_to_page_2()
+            self.dlg.gs_connection = connection  # as _build_client sets it
+            self.dlg._reload_current_tab()
+            self.assertEqual(self.place(), ("", 0, []), connection)
+
+
 class TestNavTooltips(unittest.TestCase):
     def test_every_tab_explains_itself_on_hover(self):
         dlg = SyncDialog()
@@ -728,6 +812,55 @@ class TestNarrowWindow(unittest.TestCase):
         QApplication.processEvents()
         self.addCleanup(dlg.close)
         self.assertFalse(dlg.navList.horizontalScrollBar().isVisible())
+
+    def test_no_button_is_cut_and_a_long_line_does_not_widen_the_window(self):
+        # At 700 px the Tile Cache tab cut two buttons, and the search box ran
+        # out of the window.
+        dlg = SyncDialog()
+        self.addCleanup(dlg.close)
+        dlg._setup_add_button("Add a Layer to the Cache", "", lambda: None)
+        dlg._setup_delete_selected_button(print, "Remove Selected from Cache")
+        dlg._setup_extra_button("Gridsets", "", lambda: None)
+        dlg.resize(1, 1)
+        dlg.show()
+        QApplication.processEvents()
+        for button in (dlg.btn_add, dlg.btn_delete_selected, dlg.btn_extra):
+            self.assertGreaterEqual(
+                button.width(), button.minimumSizeHint().width(), button.text()
+            )
+        right = dlg.searchBox.mapTo(dlg, dlg.searchBox.rect().topRight()).x()
+        self.assertLess(right, dlg.width())
+        width = dlg.width()
+        dlg._set_status("Connected: https://example.org/" + "a" * 200, "ok")
+        QApplication.processEvents()
+        self.assertEqual(dlg.width(), width)
+
+    def test_the_window_does_not_stay_above_qgis(self):
+        """As a dialog of QGIS's window it covered the map until it was closed.
+        Wayland and Windows keep each child of a window above it."""
+        qgis = QMainWindow()
+        self.addCleanup(qgis.close)
+        dlg = dlg_main.GeoServerMainDialog(qgis)
+        self.addCleanup(dlg.close)
+        dlg.show()
+        self.assertEqual(dlg.windowType(), Qt.WindowType.Window)
+        self.assertIsNone(dlg.windowHandle().transientParent())
+
+    def test_it_comes_forward_when_it_is_minimised(self):
+        """It stayed away, and QGIS waited for a form over it that nobody saw."""
+        dlg = SyncDialog()
+        dlg._store_settings = lambda: None  # the next test opens as this one closed
+        self.addCleanup(dlg.close)
+        dlg.showMaximized()
+        dlg.setWindowState(dlg.windowState() | Qt.WindowState.WindowMinimized)
+        dlg.bring_forward()
+        self.assertEqual(dlg.windowState(), Qt.WindowState.WindowMaximized)
+        shown = []
+        dlg.showEvent = lambda event: shown.append(event)
+        with patch.object(QGuiApplication, "platformName", lambda: "wayland"):
+            dlg.bring_forward()  # where a program can only open a window anew
+        self.assertEqual(len(shown), 1)
+        self.assertTrue(dlg.isVisible())
 
 
 class TestEnterInTheSearchBox(unittest.TestCase):

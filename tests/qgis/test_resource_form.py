@@ -18,6 +18,8 @@ from qgis.testing import start_app, unittest
 
 # project
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
+from geoserver_manager.gui.list_table import ListTable
+from tests.qgis.test_sld import image_layer
 
 start_app()
 
@@ -281,6 +283,32 @@ class TestResourceFormResize(unittest.TestCase):
         top = last.mapTo(page.viewport(), last.rect().topLeft()).y()
         self.assertTrue(0 <= top < page.viewport().height())
 
+    def test_the_form_grows_for_the_fields_a_choice_shows(self):
+        # It kept the height it had opened with, and a store's parameters
+        # were below the fold.
+        from qgis.PyQt.QtWidgets import QApplication
+
+        fields = [{"key": "kind", "label": "Kind", "type": "text"}] + [
+            {"key": f"p{i}", "label": "P", "type": "text", "visible": False}
+            for i in range(6)
+        ]
+        dlg = self.show(fields)
+        for i in range(6):
+            dlg.set_field_visible(f"p{i}", True)
+        QApplication.processEvents()
+        self.assertEqual(dlg._field_page["p0"].verticalScrollBar().maximum(), 0)
+
+    def test_a_code_editor_takes_the_height_of_the_form(self):
+        # It stopped at 120 px. A taller minimum drew the help over its text.
+        for bounds in ({}, {"min_height": 200}):
+            with self.subTest(**bounds):
+                code = {"key": "sql", "label": "SQL", "type": "textarea", "code": "sql"}
+                dlg = self.show([{**code, **bounds, "help": "H"}], size=(460, 560))
+                editor = dlg.get_widget("sql")
+                help_label = editor.parentWidget().layout().itemAt(1).widget()
+                self.assertGreater(editor.height(), 350)
+                self.assertGreater(help_label.y(), editor.geometry().bottom())
+
 
 class TestKeyedOptions(unittest.TestCase):
     """A combo shows a label and hands back its value, so the label can be
@@ -433,6 +461,30 @@ class TestListValues(unittest.TestCase):
         self.assertEqual(dlg.get_values(), {"user": "admin", "password": " s3cret "})
 
 
+class TestTableColumns(unittest.TestCase):
+    def test_a_row_added_on_screen_shows_its_cells(self):
+        """The Style column of a layer group showed "(…" after an Add: Qt had
+        measured it before the cell had its widget."""
+        table = ListTable(
+            [
+                {"label": "Layer or group"},
+                {"label": "Style", "type": "combo", "options": ["line"]},
+                {"label": "Zoom", "type": "spin"},
+            ],
+            ["sf:roads"],
+        )
+        table.resize(500, 300)
+        table.show()
+        table.picker.setCurrentText("sf:roads")
+        table.add_button.click()
+        for column in (1, 2):
+            cell = table.table.cellWidget(0, column)
+            self.assertGreaterEqual(
+                table.table.columnWidth(column), cell.sizeHint().width()
+            )
+        self.assertEqual(table.rows(), [["sf:roads", "", None]])
+
+
 class TestKeysAndWheel(unittest.TestCase):
     """Review of 2026-09-24: each failed before its fix."""
 
@@ -477,6 +529,96 @@ class TestKeysAndWheel(unittest.TestCase):
         self.addCleanup(dlg.close)
         QApplication.processEvents()
         self.assertIs(dlg.focusWidget(), dlg.get_widget("name"))
+
+    def test_tab_goes_from_field_to_field(self):
+        # It typed a tab into an abstract, and went round in a list or a table.
+        from qgis.PyQt.QtCore import Qt
+        from qgis.PyQt.QtTest import QTest
+        from qgis.PyQt.QtWidgets import QAbstractItemView, QApplication
+
+        for kind, value in (
+            ("textarea", "text"),
+            ("list", ["one", "two"]),
+            ("keyvalue", {"a": "1", "b": "2"}),
+            ("table", ["one", "two"]),
+        ):
+            with self.subTest(kind):
+                field = {"key": "f", "label": "F", "type": kind}
+                field["columns"] = [{"label": "Name"}]
+                dlg = ResourceFormDialog(title="t", fields=[field], values={"f": value})
+                dlg.show()
+                self.addCleanup(dlg.close)
+                box = dlg.get_widget("f")
+                view = box.findChild(QAbstractItemView)
+                if view is not None:
+                    view.setCurrentIndex(view.model().index(0, 0))
+                    box = view
+                box.setFocus()
+                QTest.keyClick(dlg.focusWidget(), Qt.Key.Key_Tab)
+                QApplication.processEvents()
+                self.assertIsNot(dlg.focusWidget(), box)
+                self.assertFalse(box.isAncestorOf(dlg.focusWidget()))  # a cell
+                self.assertEqual(dlg.get_values(), {"f": value})
+
+    def test_a_click_on_the_label_ticks_the_box(self):
+        from qgis.PyQt.QtCore import QPoint, Qt
+        from qgis.PyQt.QtTest import QTest
+
+        box = {"key": "own", "label": "Own settings", "type": "checkbox"}
+        dlg = ResourceFormDialog(title="t", fields=[box])
+        label, left = dlg._row_widgets["own"][0], Qt.MouseButton.LeftButton
+        QTest.mouseClick(label, left)
+        self.assertTrue(dlg.get_values()["own"])
+        # As the box itself: not on a right click, nor on a press dragged away.
+        QTest.mouseClick(label, Qt.MouseButton.RightButton)
+        self.assertTrue(dlg.get_values()["own"])
+        QTest.mousePress(label, left)
+        QTest.mouseRelease(label, left, pos=QPoint(-9, 200))
+        self.assertTrue(dlg.get_values()["own"])
+
+    def test_a_field_tells_a_screen_reader_its_label_and_its_help(self):
+        # It reads what Tab reaches: the table of a list, not the list.
+        from qgis.PyQt.QtCore import Qt
+        from qgis.PyQt.QtTest import QTest
+        from qgis.PyQt.QtWidgets import QAbstractButton, QCheckBox
+
+        kinds = "text textarea checkbox spinbox combo layer file extent list keyvalue"
+        style = {"label": "Style", "type": "combo"}
+        zoom = {"label": "Zoom", "type": "spin"}
+        fields = [
+            {"key": kind, "label": f"The {kind}", "type": kind, "help": f"For {kind}."}
+            for kind in (*kinds.split(), "table")
+        ]
+        fields[-1]["columns"] = [{"label": "Layer"}, style, zoom]
+        dlg = ResourceFormDialog(
+            title="t", fields=fields, values={"table": [["roads", "", 1]]}
+        )
+        rows = dlg.get_widget("table")
+        rows.picker.setCurrentText("rivers")
+        rows.add_button.click()
+        dlg.show()
+        self.addCleanup(dlg.close)
+        stops = []
+        while (here := dlg.focusWidget()) not in stops:
+            stops.append(here)
+            QTest.keyClick(here, Qt.Key.Key_Tab)
+        read = [
+            [part.accessibleName(), part.accessibleDescription()]
+            for part in stops
+            if isinstance(part, QCheckBox) or not isinstance(part, QAbstractButton)
+        ]
+        cells = [["Style", ""], ["Zoom", ""]] * 2
+        table = ["The table", "For table."]
+        self.assertEqual(
+            read,
+            [[f"The {kind}", f"For {kind}."] for kind in kinds.split()]
+            + [table, *cells, table],  # the rows, their cells, the picker
+        )
+        # Both rows have the same names: their editors tell them apart.
+        editors = [
+            rows.table.cellWidget(row, column) for row in (0, 1) for column in (1, 2)
+        ]
+        self.assertEqual([part for part in stops if part in editors], editors)
 
     def test_scrolling_over_a_combo_scrolls_the_form_not_the_combo(self):
         # A layer's projection policy changed under the cursor, and Save sent it.
@@ -789,6 +931,16 @@ class TestLayersNamedAlike(unittest.TestCase):
             picked.add(form.get_values()["layer"].id())
         self.assertEqual(picked, {first.id(), second.id()})
 
+    def test_an_image_from_a_web_service_is_not_offered(self):
+        """It has no data to publish and no style to upload."""
+        roads = QgsVectorLayer("Point?crs=EPSG:4326", "roads", "memory")
+        self.project.addMapLayers([image_layer(), roads])
+        form = ResourceFormDialog(
+            title="t", fields=[{"key": "layer", "label": "L", "type": "layer"}]
+        )
+        combo = form.get_widget("layer")
+        self.assertEqual([combo.layer(i) for i in range(combo.count())], [roads])
+
 
 class TestLongTextOpensAtItsStart(unittest.TestCase):
     def test_a_long_value_shows_its_beginning(self):
@@ -827,6 +979,28 @@ class TestFormLifetime(unittest.TestCase):
     form frees itself with deleteLater() instead, which runs once control
     is back in the event loop: after the caller's waits and questions.
     """
+
+    def test_a_form_collected_in_a_worker_thread_hears_no_more_of_the_project(self):
+        """The suite's own bootstrap frees it: this ended the process."""
+        import gc
+        from threading import Thread
+
+        heard = []
+
+        def forget_a_form():
+            form = ResourceFormDialog(
+                title="t", fields=[{"key": "layer", "label": "L", "type": "layer"}]
+            )
+            form.get_widget("layer").layerChanged.connect(lambda _: heard.append(form))
+
+        forget_a_form()
+        worker = Thread(target=gc.collect)
+        worker.start()
+        worker.join()
+        project = QgsProject.instance()
+        project.addMapLayer(QgsVectorLayer("Point", "towns", "memory"))
+        project.removeAllMapLayers()
+        self.assertEqual(heard, [])
 
     def test_values_are_readable_after_exec_and_the_form_is_freed_later(self):
         from qgis.PyQt import sip

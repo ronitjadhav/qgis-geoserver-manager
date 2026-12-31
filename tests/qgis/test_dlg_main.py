@@ -12,10 +12,13 @@ Usage from the repo root folder:
 """
 
 # standard library
+import io
 import json
+import re
 import threading
 import time
 from concurrent.futures import CancelledError
+from http.client import RemoteDisconnected
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -23,6 +26,7 @@ import requests
 from qgis.core import Qgis
 from qgis.gui import QgsMessageBar
 from qgis.PyQt.QtCore import QCoreApplication, QEventLoop, QObject, Qt, QTimer
+from qgis.PyQt.QtTest import QTest
 from qgis.PyQt.QtWidgets import (
     QApplication,
     QDialog,
@@ -33,6 +37,7 @@ from qgis.PyQt.QtWidgets import (
     QTextEdit,
 )
 from qgis.testing import start_app, unittest
+from urllib3.exceptions import MaxRetryError, NewConnectionError, ProtocolError
 
 # project
 from geoserver_manager.gui.dlg_main import GeoServerMainDialog
@@ -41,6 +46,7 @@ from geoserver_manager.gui.layer_tree import LayerTreeMenu
 from geoserver_manager.toolbelt.rest import (
     Abandoned,
     PartlySaved,
+    ProgressReader,
     UploadCancelled,
     summarise_body,
 )
@@ -151,11 +157,13 @@ class TestTableLooks(unittest.TestCase):
         self.assertTrue(self.item(0, 0).font().underline())
         self.assertNotIn("Enter", self.item(1, 1).toolTip())  # Enter opens the row
 
-    def test_a_long_cell_shows_all_of_it_on_hover(self):
-        self.assertEqual(
-            self.item(1, 2).toolTip(), "EPSG:4326, EPSG:900913, WebMercatorQuad"
-        )
-        self.assertEqual(self.item(0, 2).toolTip(), "")
+    def test_a_cell_shows_all_of_it_on_hover(self):
+        """A narrow column cuts it. A name said only "Click to open", and
+        "EPSG:4326, EPSG:900913", cut too, had no hover text."""
+        self.assertEqual(self.item(1, 2).toolTip(), self.item(1, 2).text())
+        self.assertEqual(self.item(0, 2).toolTip(), "EPSG:4326")
+        self.assertEqual(self.item(1, 1).toolTip(), "topp\nClick to open")
+        self.assertTrue(self.item(1, 0).toolTip().startswith("b\nClick to open (or"))
 
     def test_no_row_numbers_that_restart_on_every_page(self):
         self.assertTrue(self.dlg.resultsTable.verticalHeader().isHidden())
@@ -320,6 +328,31 @@ class TestLinkCells(unittest.TestCase):
         self.assertEqual(self.opened, [["ds01", "topp", "PostGIS"]])
         self.dlg._on_cell_clicked(1, 1)  # extra link column
         self.assertEqual(self.opened[-1], ("ws", ["ds01", "topp", "PostGIS"]))
+
+    def test_a_click_that_builds_a_selection_opens_nothing(self):
+        # Ctrl+click on three names to delete them opened three forms.
+        def click(row, modifier=Qt.KeyboardModifier.NoModifier):
+            cell = self.dlg.resultsTable.visualItemRect(
+                self.dlg.resultsTable.item(row, 0)
+            )
+            QTest.mouseClick(
+                self.dlg.resultsTable.viewport(),
+                Qt.MouseButton.LeftButton,
+                modifier,
+                cell.center(),
+            )
+            return sorted(row[0] for row in self.dlg._get_selected_rows())
+
+        self.dlg.resultsTable.selectRow(0)
+        ctrl, shift = (
+            Qt.KeyboardModifier.ControlModifier,
+            Qt.KeyboardModifier.ShiftModifier,
+        )
+        self.assertEqual(click(2, ctrl), ["ds00", "ds02"])
+        self.assertEqual(click(4, shift), ["ds00", "ds02", "ds03", "ds04"])
+        self.assertEqual(self.opened, [])
+        self.assertEqual(click(1), ["ds01"])
+        self.assertEqual(self.opened, [["ds01", "topp", "PostGIS"]])
 
     def test_click_on_a_plain_cell_does_nothing(self):
         self.dlg._on_cell_clicked(1, 2)
@@ -541,6 +574,46 @@ class TestErrorText(unittest.TestCase):
                 self.assertIn(said, text)
                 self.assertNotIn("HTTPConnectionPool", text)
 
+    def test_a_write_whose_answer_is_lost_may_have_worked(self):
+        """It said "Failed to create", and the second try "already exists"."""
+        exceptions = requests.exceptions
+        cut = ProtocolError("Connection aborted.", RemoteDisconnected("no response"))
+        refused = MaxRetryError(None, "/x", NewConnectionError(None, "refused"))
+        for method, error, lost in (
+            ("POST", exceptions.ConnectionError(cut), True),
+            ("PUT", exceptions.ReadTimeout("read timed out"), True),
+            ("DELETE", http_error(504, "<title>504 Gateway Time-out</title>"), True),
+            ("GET", exceptions.ConnectionError(cut), False),
+            ("GET", http_error(504, "<title>504 Gateway Time-out</title>"), False),
+            # These never left this computer, or GeoServer never saw them.
+            ("POST", exceptions.ConnectionError(refused), False),
+            ("POST", exceptions.ConnectTimeout("timed out"), False),
+            ("POST", http_error(502, "<title>502 Bad Gateway</title>"), False),
+        ):
+            with self.subTest(f"{method} {error!r}"):
+                error.request = requests.Request(method, "http://gs/rest/x").prepare()
+                text = GeoServerMainDialog._error_text(error)
+                self.assertEqual("may have made the change" in text, lost, text)
+        # An upload cut in the middle: GeoServer has a part of the file.
+        error = exceptions.ConnectionError(cut)
+        error.request = requests.Request("PUT", "http://gs/rest/x").prepare()
+        error.request.body = ProgressReader(io.BytesIO(b"1234"), 4)
+        error.request.body.read(3)
+        self.assertIn("was cut", GeoServerMainDialog._error_text(error))
+        error.request.body.read()
+        self.assertIn("may have made", GeoServerMainDialog._error_text(error))
+
+    def test_the_web_server_in_front_of_geoserver_is_explained(self):
+        page = "<html><head><title>413 Request Entity Too Large</title></head></html>"
+        text = GeoServerMainDialog._error_text(http_error(413, page))
+        # Its own words stay: an administrator looks for them.
+        self.assertIn("HTTP 413: 413 Request Entity Too Large. The web server", text)
+        self.assertIn("higher limit", text)
+        for status in (502, 503, 504):
+            text = GeoServerMainDialog._error_text(http_error(status, ""))
+            self.assertIn(f"HTTP {status}. The web server in front", text)
+            self.assertIn("still starting", text)
+
     def test_the_log_keeps_the_cause_the_banner_drops(self):
         dlg = SyncDialog()
         banners, logged = [], []
@@ -702,8 +775,30 @@ class TestBackgroundLoading(unittest.TestCase):
         self.assertEqual(self.dlg._all_rows, [])
         self.assertEqual(len(self.errors), 1)
         self.assertIn("boom", self.errors[0])
-        # the empty state explains itself now: nothing loaded, here is Add
-        self.assertIn("Nothing here yet", self.dlg.lbl_page_info.text())
+        # not "Nothing here yet": the server may hold plenty
+        self.assertIn("did not load", self.dlg.lbl_page_info.text())
+
+    def test_a_search_in_an_empty_list_keeps_the_reason_on_screen(self):
+        """It read "Nothing here yet" while the list was loading, or had not."""
+
+        def shown():
+            self.dlg.searchBox.setText("x")
+            self.dlg._apply_filter()
+            return self.dlg.lbl_page_info.text()
+
+        class BrokenGS(SlowGS):
+            def get_workspaces(inner):
+                raise RuntimeError("HTTP 500: boom")
+
+        self.dlg.gs = SlowGS(latency=0.2)
+        self.dlg._load_workspaces()
+        self.assertEqual(shown(), "Loading…")
+        self.dlg._on_refresh_clicked()  # Cancel
+        self.assertEqual(shown(), "Loading cancelled. Refresh to try again.")
+        self.dlg.gs = BrokenGS(latency=0)
+        self.dlg._load_workspaces()
+        spin_until(lambda: not self.dlg._loading())
+        self.assertIn("did not load", shown())
 
     def test_a_refresh_cancels_the_load_before_it_drops_the_client(self):
         """A fetcher reads self.gs from its worker, which is safe
@@ -787,6 +882,8 @@ class TestBackgroundLoading(unittest.TestCase):
         self.dlg.refresh_ui()
         spin_until(lambda: self.dlg.gs is not None)
         self.assertTrue(self.dlg.gs_cloud)
+        # What quote_plus_signs() reads: it sends a space another way there.
+        self.assertTrue(self.dlg.gs.rest_service.rest_client.cloud)
         self.assertIn("GeoServer Cloud 3.0.2", self.dlg.lbl_status.text())
 
 
@@ -827,7 +924,7 @@ class TestUploadTask(unittest.TestCase):
             return "sent"
 
         self.assertTrue(self.upload(work))
-        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel")
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
         self.assertEqual(self.dlg.lbl_page_info.text(), "Uploading…")
 
         spin_until(lambda: self.done)
@@ -848,6 +945,8 @@ class TestUploadTask(unittest.TestCase):
         self.assertEqual(len(self.dlg._all_rows), 3)
         self.assertIsNotNone(self.dlg._upload)
         self.assertFalse(self.dlg._upload.isCanceled())
+        # Beside another tab's "Loading…", a bare "Cancel" stopped the upload.
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
         self.release.set()
         spin_until(lambda: self.done)
         self.assertEqual((self.done, self.cancelled), (["sent"], []))
@@ -1226,6 +1325,23 @@ class TestReadsOffTheGuiThread(unittest.TestCase):
         self.assertLess(time.monotonic() - started, 3)
         self.assertEqual(self.errors, [])
 
+    def test_the_box_shows_how_far_a_long_read_is(self):
+        """A sort of 1,500 layers had a bar that only moved to and fro."""
+        landed, seen = threading.Event(), []
+
+        def look():
+            box = QApplication.activeModalWidget()
+            seen.append((box.value(), box.maximum()))
+            landed.set()
+
+        def work(task):
+            task.setProgress(40)
+            return landed.wait(10)
+
+        QTimer.singleShot(600, look)
+        self.assertTrue(self.dlg._fetch_cancellable(work, "failed"))
+        self.assertEqual(seen, [(40, 100)])
+
     def test_a_fast_read_shows_no_box(self):
         with patch("geoserver_manager.gui.dlg_main.QProgressDialog") as box:
             self.assertEqual(self.dlg._fetch(lambda: 42, "failed"), 42)
@@ -1315,16 +1431,125 @@ class TestBannersShowTheirTextAsWritten(unittest.TestCase):
 
     def test_errors_and_warnings_are_sticky_success_fades(self):
         """An error explains what to do; it must not vanish before it is read."""
-        durations = {}
-        self.dlg.message_bar.pushMessage = lambda title, text, level, duration: (
-            durations.__setitem__(title, duration)
-        )
         self.dlg.show_error_message("x")
         self.dlg.show_warning_message("y")
         self.dlg.show_success_message("z")
+        durations = {
+            item.title(): item.duration() for item in self.dlg.message_bar.items()
+        }
         self.assertEqual(durations["Error"], 0)
         self.assertEqual(durations["Warning"], 0)
         self.assertEqual(durations["Success"], 5)
+
+
+class TestTheMessageBar(unittest.TestCase):
+    def setUp(self):
+        self.dlg = SyncDialog()
+        self.dlg._setup_table(["Name", "Workspace"])
+        self.dlg._populate_rows([[f"ds{i:02d}", "topp"] for i in range(20)])
+        self.dlg.resize(900, 600)
+        self.dlg.show()
+        self.addCleanup(self.dlg.close)
+        QApplication.processEvents()
+        self.bar = self.dlg.message_bar
+
+    def test_a_message_moves_no_row(self):
+        """Every row moved down by one and a half rows, and back up when a
+        success faded: a click at that moment hit another row."""
+        table = self.dlg.resultsTable
+
+        def place():
+            QApplication.processEvents()
+            row = table.visualItemRect(table.item(19, 0)).topLeft()
+            return table.viewport().mapTo(self.dlg, row)
+
+        for end in (False, True):
+            with self.subTest(scrolled_to_the_end=end):
+                bar = table.verticalScrollBar()
+                bar.setValue(bar.maximum() if end else 0)
+                before = place()
+                self.dlg.show_success_message("Layer added.")
+                self.assertEqual(place(), before)
+                self.bar.clearWidgets()
+                self.assertEqual(place(), before)
+
+    def test_a_repeated_message_is_shown_once(self):
+        """Each Refresh repeats the warning about what it could not list."""
+        for _ in range(3):
+            self.dlg.show_warning_message("1 item could not be listed: a:b.")
+        self.dlg.show_error_message("1 item could not be listed: a:b.")
+        self.assertEqual(len(self.bar.items()), 2)
+
+    def test_a_message_shows_all_its_lines(self):
+        """QGIS shows 1.75 lines, and a refused delete has its reason on the
+        second one."""
+        reason = "a:b: HTTP 403: a layer group uses it, remove it there first. " * 2
+        self.dlg.show_error_message(f"These failed:\n{reason}")
+        for width in (900, 1300):
+            with self.subTest(width=width):
+                self.dlg.resize(width, 600)
+                QApplication.processEvents()
+                box = self.bar.currentItem().findChild(QTextEdit)
+                self.assertGreaterEqual(box.height(), box.document().size().height())
+        self.dlg.show_error_message("x " * 1500)
+        QApplication.processEvents()
+        box = self.bar.currentItem().findChild(QTextEdit)
+        self.assertLessEqual(box.height(), 6 * box.fontMetrics().lineSpacing())
+
+    def test_a_problem_that_is_solved_does_not_come_back(self):
+        """An error stays until closed. So the success of the next try stood
+        behind it, and it came back under a green "Connected"."""
+
+        def unreachable():
+            raise RuntimeError("HTTP 500: no route to host")
+
+        self.dlg.show_error_message("Another one")
+        self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("sf:pg", unreachable)
+        self.assertEqual(len(self.bar.items()), 3)
+        self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
+        texts = [item.text() for item in self.bar.items()]
+        self.assertEqual(len(texts), 2, texts)
+        self.assertFalse(any("'topp:pg'" in text for text in texts), texts)
+        self.dlg._warn_if_store_unreachable("sf:new", lambda: None, was="sf:pg")
+        self.assertEqual(len(self.bar.items()), 1)  # renamed, and it works
+
+        self.dlg.plg_settings = FakePrefs(url="http://127.0.0.1:1/geoserver")
+        self.dlg._probe = lambda gs, url: ("Server unreachable", "Nothing answers.")
+        self.dlg.refresh_ui()
+        self.dlg.refresh_ui()
+        texts = [item.text() for item in self.bar.items()]
+        self.assertEqual(texts.count("Nothing answers."), 1, texts)
+        during = []
+        self.dlg._probe = lambda gs, url: during.extend(self.bar.items())
+        self.dlg._fetch_version_label = lambda gs: "GeoServer 2.28.5"
+        self.dlg._restricted = lambda gs: False
+        self.dlg._on_nav_changed = lambda index: None
+        self.dlg.refresh_ui()
+        self.assertEqual(len(during), 2)  # a try can be cancelled: it stays till then
+        texts = [item.text() for item in self.bar.items()]
+        self.assertNotIn("Nothing answers.", texts)
+        self.assertIn("Another one", texts)
+
+    def test_a_warning_about_a_store_stays_while_nothing_new_is_known(self):
+        def unreachable():
+            raise RuntimeError("HTTP 500: no route to host")
+
+        def cancelled():
+            raise Abandoned
+
+        self.dlg.gs_connection = ("https://a.example.org/geoserver",)
+        self.dlg._warn_if_store_unreachable("topp:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("topp:pg", cancelled)
+        self.assertEqual(len(self.bar.items()), 1)
+        # Renamed, and the check cancelled: it named a store that is gone.
+        self.dlg._warn_if_store_unreachable("sf:pg", unreachable)
+        self.dlg._warn_if_store_unreachable("sf:new", cancelled, was="sf:pg")
+        self.assertEqual(len(self.bar.items()), 1)
+        # The same name on another server is another store.
+        self.dlg.gs_connection = ("https://b.example.org/geoserver",)
+        self.dlg._warn_if_store_unreachable("topp:pg", lambda: None)
+        self.assertEqual(len(self.bar.items()), 1)
 
 
 class TestPartlySaved(unittest.TestCase):
@@ -1509,7 +1734,7 @@ class TestNamesHoldingTagsStayPlain(unittest.TestCase):
 # ################################
 
 
-def fake_server(version="2.28.5", manifest="", acl_status=200, seen=None):
+def fake_server(version="2.28.5", manifest=(), acl_status=200, seen=None):
     """A client for the connection's reads: the version, the manifest, the ACL.
 
     Its rest_client behaves as the library's: a GET raises for any error but
@@ -1523,7 +1748,13 @@ def fake_server(version="2.28.5", manifest="", acl_status=200, seen=None):
             response = requests.Response()
             response.status_code = 200
             if path.endswith("/about/manifest.json"):
-                about = {"resource": {"@name": manifest}} if manifest else ""
+                jars = [
+                    {"@name": name}
+                    for name in manifest
+                    if re.fullmatch(params["manifest"], name)
+                ]
+                # GeoServer drops the list around a single jar.
+                about = {"resource": jars if jars[1:] else jars[0]} if jars else ""
                 response._content = json.dumps({"about": about}).encode()
             elif path.endswith("/security/acl/catalog.json"):
                 response.status_code = acl_status
@@ -1615,20 +1846,20 @@ class TestWhatTheServerRuns(unittest.TestCase):
     """The version was once shown, never checked, and Cloud unnamed."""
 
     def test_geoserver_cloud_is_named_from_its_manifest(self):
-        seen = []
-        gs = fake_server(
-            version="2.28.5-SNAPSHOT",
-            manifest="gs-cloud-base-spring-boot-2.28.5.1",
-            seen=seen,
-        )
-        self.assertEqual(
-            SyncDialog()._fetch_version_label(gs), "GeoServer Cloud 2.28.5.1"
-        )
-        # Only the jar it looks for, not the whole 190 KB manifest.
-        self.assertIn(
-            ("/rest/about/manifest.json", {"manifest": "gs-cloud-base-spring-boot-.*"}),
-            seen,
-        )
+        for version, *jars in (
+            ("2.28.5.1", "gs-cloud-base-spring-boot-2.28.5.1"),
+            # 3.0.3 has no jar of that name.
+            ("3.0.3", "gs-cloud-catalog-plugin-3.0.3", "gs-cloud-main-3.0.3"),
+        ):
+            with self.subTest(version):
+                seen = []
+                gs = fake_server(manifest=["gs-main-2.28.5", *jars], seen=seen)
+                self.assertEqual(
+                    SyncDialog()._fetch_version_label(gs), f"GeoServer Cloud {version}"
+                )
+                # Only Cloud's own jars, not the whole 190 KB manifest.
+                asked = ("/rest/about/manifest.json", {"manifest": "gs-cloud-.*"})
+                self.assertIn(asked, seen)
 
     def test_a_plain_geoserver_keeps_its_label(self):
         label = SyncDialog()._fetch_version_label(fake_server(version="2.28.5"))
@@ -1659,7 +1890,7 @@ class TestWhatTheServerRuns(unittest.TestCase):
             fake_server(version="3.0.1"),
             fake_server(
                 version="2.28.5-SNAPSHOT",
-                manifest="gs-cloud-base-spring-boot-2.28.5.1",
+                manifest=["gs-cloud-base-spring-boot-2.28.5.1"],
             ),
         ):
             dlg = ConnectingDialog(gs)

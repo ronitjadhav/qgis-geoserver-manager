@@ -16,7 +16,7 @@ import zipfile
 from pathlib import Path
 from unittest.mock import patch
 
-from qgis.core import QgsProject
+from qgis.core import Qgis, QgsProject
 from qgis.PyQt.QtWidgets import QDialog, QDialogButtonBox
 from qgis.testing import start_app, unittest
 
@@ -569,9 +569,15 @@ class TestStyleFromQgisLayer(unittest.TestCase):
                 self.get_widget("qgis_layer").setLayer(layer)
                 return QDialog.DialogCode.Accepted
 
+        layer.renderer().symbol().setSizeUnit(Qgis.RenderUnit.MapUnits)
+        said = []
+        self.dlg.show_warning_message = said.append
         self.dlg.show_error_message = lambda text: self.fail(text)
         with patch.object(tab_styles, "ResourceFormDialog", Uploading):
             self.dlg._add_style()
+        # What an SLD does not carry is said, once.
+        self.assertEqual(len(said), 1, said)
+        self.assertIn("sizes in map units", said[0])
         posts = [call for call in self.dlg.gs.calls if call[0] == "POST"]
         self.assertFalse(any(c[0] == "definition" for c in self.dlg.gs.calls))
         ((_verb, path, kwargs),) = posts
@@ -584,6 +590,37 @@ class TestStyleFromQgisLayer(unittest.TestCase):
         dlg = ResourceFormDialog(title="t", fields=self.dlg._upload_fields(["topp"]))
         self.assertIs(dlg.get_widget("qgis_layer").currentLayer(), self.layer)
         self.assertIn("qgis_layer", dlg._hidden_keys)  # until that source is picked
+
+    def test_the_file_or_the_layer_gives_the_name_until_one_is_typed(self):
+        """The form asked for a name that the file, or the layer, already has."""
+        rivers = point_layer("Rivières (2024)", colour="#0000ff")
+        QgsProject.instance().addMapLayer(rivers)
+        with patch.object(tab_styles, "ResourceFormDialog", Recording):
+            self.dlg._add_style()
+        form = Recording.opened[-1]
+        name, picker = form.get_widget("name"), form.get_widget("qgis_layer")
+        self.assertEqual(name.text(), "")
+        picker.setLayer(self.layer)
+        form.set_values({"source": "From a QGIS layer"})
+        self.assertEqual(name.text(), "towns")
+        picker.setLayer(rivers)
+        self.assertEqual(name.text(), "Rivieres_2024")
+        form.set_values({"source": "From file"})
+        form.get_widget("file").setFilePath("/tmp/main roads.sld")
+        self.assertEqual(name.text(), "main_roads")
+        for source, suggested in (
+            ("From a QGIS layer", "Rivieres_2024"),
+            ("From file", "main_roads"),
+        ):
+            form.set_values({"source": source})
+            self.assertEqual(name.text(), suggested)  # of the source on screen
+        name.setText("mine")
+        form.get_widget("file").setFilePath("/tmp/other.sld")
+        form.set_values({"source": "From a QGIS layer"})
+        self.assertEqual(name.text(), "mine")
+        name.clear()  # emptied: suggested again
+        picker.setLayer(self.layer)
+        self.assertEqual(name.text(), "towns")
 
     def test_picking_the_qgis_source_reveals_only_that_field(self):
         dlg = ResourceFormDialog(title="t", fields=self.dlg._upload_fields(["topp"]))
@@ -1214,8 +1251,6 @@ class TestRenameCopyAndUsage(unittest.TestCase):
         self.assertEqual(len(shown), 2)  # back in the editor with the typed name
 
     def test_used_by_hands_the_waiting_box_a_stop_event(self):
-        import threading
-
         captured = {}
 
         def fetch(action, failure, **kwargs):
@@ -1224,7 +1259,8 @@ class TestRenameCopyAndUsage(unittest.TestCase):
 
         self.dlg._fetch = fetch
         self.dlg._show_style_users(["roads_style", "topp"])
-        self.assertIsInstance(captured.get("stop"), threading.Event)
+        captured["stop"].set()
+        self.assertTrue(captured["stop"].isCanceled())
 
 
 # ############################################################################

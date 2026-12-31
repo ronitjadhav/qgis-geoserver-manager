@@ -12,11 +12,21 @@ Usage from the repo root folder:
 """
 
 # standard library
+import re
 import shutil
+import threading
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
+from qgis.core import (
+    Qgis,
+    QgsCoordinateReferenceSystem,
+    QgsProject,
+    QgsRectangle,
+    QgsSettings,
+)
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -810,6 +820,77 @@ class TestAddToQgis(unittest.TestCase):
         self.assertEqual(len(built), 1)
         self.assertIn("typename='topp:roads'", built[0][0])
 
+    def test_a_wms_layer_asks_for_images_in_the_projects_crs(self):
+        """They always came in EPSG:4326, and QGIS warped them: labels were
+        squeezed and thin lines broke in every other project. In some CRSs a
+        layer was then added without an error, and its map was empty, turned
+        or cut: those keep EPSG:4326."""
+
+        class Accepting(ResourceFormDialog):
+            def exec(self):
+                self.set_values({"protocol": "WMS"})
+                return QDialog.DialogCode.Accepted
+
+        class Layer:
+            def __init__(self, uri, title, provider):
+                self.crs = uri.partition("&")[0]
+                self.extent = lambda: QgsRectangle(*box)  # WGS 84
+
+            def isValid(self):  # noqa: N802
+                return True
+
+        def raw_rest(method, path, params):
+            asked.append((method, path, params["request"], params["crs"]))
+            if params["crs"] == "EPSG:2056":
+                raise RuntimeError("HTTP 400: no answer that helps")
+            if params["crs"] == "EPSG:6933":  # listed in the capabilities
+                return SimpleNamespace(
+                    text='<ServiceException code="InvalidCRS" locator="crs">'
+                )
+            return SimpleNamespace(text='<ServiceException code="LayerNotDefined">')
+
+        project = QgsProject.instance()
+        self.addCleanup(project.setCrs, project.crs())
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(self.BASE, credentials=("", ""))
+        endpoints = SimpleNamespace(workspace_wms="/{}/wms".format)
+        dlg.gs = SimpleNamespace(ows_service=SimpleNamespace(ows_endpoints=endpoints))
+        dlg._raw_rest = raw_rest
+        added, asked = [], []
+        france, world = (-5, 41, 10, 52), (-180, -90, 180, 83)
+        with (
+            patch.object(tab_layers, "ResourceFormDialog", Accepting),
+            patch.object(tab_layers, "QgsRasterLayer", Layer),
+            patch.object(project, "addMapLayer", added.append),
+        ):
+            for crs, box, wanted, question in (
+                ("EPSG:2154", france, "EPSG:2154", True),
+                ("EPSG:3857", world, "EPSG:3857", True),
+                ("EPSG:31467", france, "EPSG:31467", True),  # northing first
+                ("EPSG:32631", france, "EPSG:32631", True),
+                ("EPSG:32631", world, "EPSG:4326", False),  # cut at 45 degrees
+                ("EPSG:2053", (28, -33, 30, -22), "EPSG:4326", False),  # turned
+                ("EPSG:6933", world, "EPSG:4326", True),  # empty
+                ("EPSG:2056", france, "EPSG:4326", True),
+                ("EPSG:4258", france, "EPSG:4326", False),
+                # Their areas cross 180 degrees: from 172 to -130, 161 to -171.
+                ("EPSG:3338", (-168, 55, -141, 71), "EPSG:3338", True),  # Alaska
+                ("EPSG:3851", (166, -47, 179, -34), "EPSG:3851", True),  # New Zealand
+                ("EPSG:3338", france, "EPSG:4326", False),
+                ("ESRI:54030", world, "EPSG:4326", False),
+                ("", france, "EPSG:4326", False),
+            ):
+                with self.subTest(crs=crs, box=box):
+                    asked.clear()
+                    project.setCrs(QgsCoordinateReferenceSystem(crs))
+                    dlg._add_layer_to_qgis(["dem", "topp", "RASTER", "dem", ""])
+                    self.assertEqual(added.pop().crs, f"crs={wanted}")
+                    self.assertEqual(
+                        asked, [("get", "/topp/wms", "GetMap", crs)] * question
+                    )
+            preview = dlg._server_layer("WMS", "topp:dem", "dem")
+        self.assertEqual(preview.crs, "crs=EPSG:4326")
+
     def test_an_invalid_layer_gives_the_providers_reason_as_text(self):
         """The layer's own error is HTML: its <p> blocks pushed the reason
         below the banner's fold and the log showed the tags."""
@@ -1198,6 +1279,120 @@ class TestPublish(unittest.TestCase):
         self.assertEqual(asked, [("stores", "empty")])
 
 
+class TestPublishSuggestions(unittest.TestCase):
+    """What the form fills in from the picked project layer."""
+
+    def setUp(self):
+        from qgis.core import QgsProject, QgsRasterLayer, QgsVectorLayer
+
+        self.rivers = QgsVectorLayer("LineString?crs=epsg:4326", "Rivières", "memory")
+        self.gauges = QgsVectorLayer("Point?crs=epsg:4326", "Gauges (new)", "memory")
+        self.dem = QgsRasterLayer("/nonexistent.tif", "dem")
+        for layer, title in ((self.gauges, "Gauging stations"), (self.dem, "Relief")):
+            about = layer.metadata()
+            about.setTitle(title)
+            about.setAbstract(f"{title}, in short")
+            about.setKeywords({"theme": ["water"], "place": ["Alps"]})
+            layer.setMetadata(about)
+        QgsProject.instance().addMapLayers([self.rivers, self.gauges, self.dem])
+        self.addCleanup(QgsProject.instance().removeAllMapLayers)
+        self.dlg = SyncDialog()
+        self.dlg.gs = PublishFakeGS()
+
+    def form(self, **kwargs):
+        """The form as Publish a Layer opens it."""
+        with patch.object(tab_layers_publish, "ResourceFormDialog", Rejecting):
+            self.dlg._publish_layer(**kwargs)
+        return Rejecting.opened[-1]
+
+    def texts(self, form):
+        values = form.get_values()
+        return [values[key] for key in ("name", "title", "abstract", "keywords")]
+
+    GAUGES = [
+        "Gauges_new",
+        "Gauging stations",
+        "Gauging stations, in short",
+        ["Alps", "water"],
+    ]
+
+    def test_they_follow_the_picked_layer(self):
+        """The first layer's name stayed: the form then advised Replace, which
+        overwrote that layer with the picked one's data."""
+        form = self.form(layer=self.rivers)
+        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        self.assertEqual(self.texts(form), self.GAUGES)
+        form.get_widget("qgis_layer").setLayer(self.rivers)
+        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+
+    def test_what_the_user_typed_stays(self):
+        form = self.form(layer=self.rivers)
+        form.set_values({"name": "mine", "title": "My title"})
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        self.assertEqual(self.texts(form), ["mine", "My title", *self.GAUGES[2:]])
+
+    def test_replace_sends_no_text_the_user_did_not_type(self):
+        """GeoServer keeps those of a replaced vector, edited there perhaps."""
+        form = self.form(layer=self.gauges)
+        form.get_widget("replace").setChecked(True)
+        self.assertEqual(self.texts(form), ["Gauges_new", "", "", []])
+        form.set_values({"title": "My title"})
+        form.get_widget("replace").setChecked(False)
+        self.assertEqual(self.texts(form), ["Gauges_new", "My title", *self.GAUGES[2:]])
+
+    def test_a_replaced_raster_gets_its_texts_again(self):
+        """GeoServer resets its title and keywords (2.28.5 and 3.0.2)."""
+        form = self.form(layer=self.dem)
+        form.get_widget("replace").setChecked(True)
+        self.assertEqual(self.texts(form)[:2], ["dem", "Relief"])
+
+    def test_a_text_the_user_emptied_stays_empty(self):
+        """Replace filled it in again, and the publish sent it."""
+        form = self.form(layer=self.dem)
+        form.set_values({"abstract": "", "keywords": []})
+        form.get_widget("replace").setChecked(True)
+        self.assertEqual(self.texts(form), ["dem", "Relief", "", []])
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        form.get_widget("replace").setChecked(False)
+        self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", []])
+
+    def test_a_typed_name_that_another_layer_has_too_stays(self):
+        """With that layer picked it passed for a suggestion, and the next
+        layer picked changed it."""
+        form = self.form(layer=self.rivers)
+        form.set_values({"name": "Gauges_new"})
+        for layer in (self.gauges, self.rivers):
+            form.get_widget("qgis_layer").setLayer(layer)
+            self.assertEqual(self.texts(form)[0], "Gauges_new")
+
+    def test_a_name_the_user_emptied_is_suggested_again(self):
+        form = self.form(layer=self.rivers)
+        form.set_values({"name": ""})
+        form.get_widget("qgis_layer").setLayer(self.gauges)
+        self.assertEqual(self.texts(form), self.GAUGES)
+
+    def test_a_table_gets_no_text_of_a_project_layer(self):
+        form = self.form(layer=self.gauges)
+        form.set_values({"source": tab_layers_publish._SOURCE_TABLE})
+        self.assertEqual(self.texts(form)[1:], ["", "", []])
+        form.set_values({"source": tab_layers_publish._SOURCE_QGIS})
+        self.assertEqual(self.texts(form), self.GAUGES)
+
+    def test_a_form_opened_again_is_as_it_was(self):
+        form = self.form(layer=self.gauges)
+        form.set_values({"abstract": ""})
+        form = self.form(typed=form.get_values())
+        self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", self.GAUGES[3]])
+        form.get_widget("qgis_layer").setLayer(self.rivers)
+        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
+        form.set_values({"name": "Gauges_new"})
+        form = self.form(typed=form.get_values())
+        for layer in (self.gauges, self.rivers):
+            form.get_widget("qgis_layer").setLayer(layer)
+            self.assertEqual(self.texts(form)[0], "Gauges_new")
+
+
 class TestBatchPublish(unittest.TestCase):
     """Several project layers, one form, one upload after another."""
 
@@ -1251,9 +1446,52 @@ class TestBatchPublish(unittest.TestCase):
             [layer.name() for _v, layer, _d in self.calls], ["a", "b", "c"]
         )
         self.assertEqual(self.calls[0][0]["workspace"], "topp")
+        self.assertEqual(self.dlg._last_workspace, "topp")  # for the next form
         self.assertEqual(len(self.successes), 1)
         self.assertTrue(self.successes[0].startswith("3 layer"))
         self.assertEqual(self.warnings, [])
+
+    def test_each_layer_brings_its_own_texts_unless_it_is_replaced(self):
+        about = self.layers[0].metadata()
+        about.setTitle("Alpha")
+        about.setKeywords({"theme": ["water"]})
+        self.layers[0].setMetadata(about)
+
+        def sent():
+            texts = [(v["title"], v["keywords"]) for v, _layer, _done in self.calls]
+            self.calls.clear()
+            return texts
+
+        self.dlg._publish_layers(self.layers)
+        self.finish("done")
+        self.assertEqual(sent(), [("Alpha", ["water"]), ("b", [])])
+
+        class Replacing(ResourceFormDialog):
+            def exec(inner):
+                inner.get_widget("replace").setChecked(True)
+                return QDialog.DialogCode.Accepted
+
+        class Rest:
+            class rest_endpoints:
+                base_url = BASE
+
+            def resource_exists(inner, path):  # "b" is new, Replace or not
+                return path == f"{BASE}/layers/topp:a.json"
+
+        self.dlg.gs.rest_service = Rest()
+        with patch.object(tab_layers_publish, "ResourceFormDialog", Replacing):
+            self.dlg._publish_layers(self.layers)
+        self.finish("done")
+        self.assertEqual(sent(), [("", []), ("b", [])])
+
+    def test_a_text_changed_in_qgis_before_its_turn_is_not_sent(self):
+        """The form was accepted with the texts of that moment."""
+        self.dlg._publish_layers(self.layers)
+        about = self.layers[1].metadata()
+        about.setAbstract("Internal: do not publish")
+        self.layers[1].setMetadata(about)
+        self.finish("done")
+        self.assertEqual(self.calls[-1][0]["abstract"], "")
 
     def test_a_failure_is_reported_and_the_next_layer_still_goes(self):
         self.dlg._publish_layers(self.layers)
@@ -1338,6 +1576,24 @@ class TestBatchPublish(unittest.TestCase):
         self.assertIn("Published: a.", self.warnings[-1])
         self.assertIn("Not started: b, c.", self.warnings[-1])
         self.assertEqual(self.errors, [])
+
+    def test_unloaded_during_an_export_the_summary_is_in_the_log(self):
+        """The message bar was gone, and its error came before the log entry."""
+        from qgis.PyQt import sip
+
+        from geoserver_manager.toolbelt.rest import Abandoned
+
+        logs = []
+        self.dlg.log = lambda text, **kwargs: logs.append(text)
+        del self.dlg.show_warning_message  # the dialog's own
+
+        def unload(*_args, **_kwargs):
+            sip.delete(self.dlg)
+            raise Abandoned
+
+        self.dlg._publish_qgis_layer = unload
+        self.dlg._publish_layers(self.layers)
+        self.assertEqual(logs, ["Published: -. Not started: a, b, c."])
 
     def test_a_layer_renamed_before_its_turn_keeps_the_name_the_form_listed(self):
         """Its turn read the live name: renamed "a" mid-batch, with Replace,
@@ -2045,6 +2301,24 @@ class TestStyleFromQgis(unittest.TestCase):
         self.assertIs(self.dlg._matching_project_layer("roads", layers), roads)
         self.assertIs(self.dlg._matching_project_layer("topp:rivers", layers), rivers)
         self.assertIsNone(self.dlg._matching_project_layer("nothing", layers))
+        # Then under the name Publish gives a layer, which was not found.
+        routes = point_layer("Cycle routes (2024)")
+        layers.append(routes)
+        self.assertIs(
+            self.dlg._matching_project_layer("Cycle_routes_2024", layers), routes
+        )
+        layers.append(point_layer("道路"))  # published as "layer": no match
+        self.assertIsNone(self.dlg._matching_project_layer("layer", layers))
+        # Two layers Publish gives that name: the user picks.
+        layers.append(point_layer("Cycle routes 2024"))
+        self.assertIsNone(self.dlg._matching_project_layer("Cycle_routes_2024", layers))
+        layers.append(point_layer("cycle_routes_2024"))
+        self.assertIs(
+            self.dlg._matching_project_layer("Cycle_routes_2024", layers), layers[-1]
+        )
+        # The layer and its copy from the server: the user picks there too.
+        layers.append(point_layer("roads"))
+        self.assertIsNone(self.dlg._matching_project_layer("roads", layers))
 
     def test_the_push_creates_the_style_and_assigns_it_qualified(self):
         self.add_layer("tasmania_roads")
@@ -2102,6 +2376,14 @@ class TestStyleFromQgis(unittest.TestCase):
         self.assertEqual(
             (verb, path), ("PUT", "/rest/workspaces/topp/styles/tasmania_roads.sld")
         )
+
+    def test_what_the_sld_leaves_out_is_said_after_the_success(self):
+        layer = self.add_layer("tasmania_roads")
+        layer.renderer().symbol().setSizeUnit(Qgis.RenderUnit.MapUnits)
+        self.push(["tasmania_roads", "topp", "VECTOR", "taz_shapes", "simple_roads"])
+        self.assertEqual(len(self.messages["success"]), 1)
+        self.assertEqual(len(self.messages["warning"]), 1)
+        self.assertIn("sizes in map units", self.messages["warning"][0])
 
     def test_the_style_name_is_the_layers_and_can_be_changed(self):
         self.add_layer("tasmania_roads")
@@ -2164,6 +2446,7 @@ class GpkgPublishFakeGS(StyleFakeGS):
     """Adds what the GeoPackage publish path touches."""
 
     layer_default = None  # the published layer's default style
+    cached = ("topp:Roads_2024",)  # the layers with a tile cache
 
     def __init__(self, datastore_exists=False, layer_exists=False):
         super().__init__()
@@ -2181,6 +2464,8 @@ class GpkgPublishFakeGS(StyleFakeGS):
                 if "/layers/" in path:  # the layer's document: its default style
                     style = {"name": outer.layer_default}
                     response.json = lambda: {"layer": {"defaultStyle": style}}
+                elif path == "/gwc/rest/layers.json":
+                    response.json = lambda: list(outer.cached)
                 else:  # the store Replace would overwrite: the plugin's own kind
                     response.json = lambda: {"dataStore": {"type": "GeoPackage"}}
                 return response
@@ -2225,9 +2510,16 @@ class GpkgPublishFakeGS(StyleFakeGS):
                 base = f"/rest/workspaces/{ws}/coveragestores/{name}"
                 return f"{base}/{method}.{store_type}" if method else f"{base}.json"
 
+        class GwcEndpoints:
+            base_url = "/gwc/rest"
+
+            def layers(inner, workspace_name):
+                return "/gwc/rest/layers.json"
+
         class Rest:
             rest_client = Client()
             rest_endpoints = Endpoints()
+            gwc_endpoints = GwcEndpoints()
 
             def resource_exists(inner, path):
                 # The layer list as GeoServer has it; the store as the fake has it.
@@ -2388,6 +2680,21 @@ class TestPublishQgisLayer(unittest.TestCase):
             self.dlg.gs.style_calls,
         )
 
+    def test_what_the_sld_leaves_out_is_said_after_the_success(self):
+        layer = self.add_layer()
+        layer.renderer().symbol().setSizeUnit(Qgis.RenderUnit.MapUnits)
+        said = []
+        self.dlg.show_success_message = lambda text: said.append(("success", text))
+        self.dlg.show_warning_message = lambda text: said.append(("warning", text))
+        self.dlg._publish_qgis_layer(self.values(with_style=True))
+        self.assertEqual([kind for kind, _text in said], ["success", "warning"])
+        self.assertIn("sizes in map units", said[1][1])
+        # Without its style, nothing is lost.
+        said.clear()
+        self.dlg.gs = GpkgPublishFakeGS()
+        self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual([kind for kind, _text in said], ["success"])
+
     def test_an_existing_datastore_is_refused_unless_replace_is_ticked(self):
         self.add_layer()
         self.dlg.gs = GpkgPublishFakeGS(datastore_exists=True)
@@ -2438,6 +2745,59 @@ class TestPublishQgisLayer(unittest.TestCase):
             ["Layer 'Roads_2024' published. Style 'Roads_2024' left as it is."],
         )
 
+    def test_a_replace_drops_the_tiles_of_the_old_data(self):
+        """GeoWebCache served them on: GeoServer truncates for a new style,
+        not for a new file."""
+        self.add_layer()
+        self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual(self.sent("POST"), [])  # a new layer has no tiles
+        self.dlg._publish_qgis_layer(self.values(replace=True))
+        ((_verb, path, kwargs),) = self.sent("POST")
+        self.assertEqual(path, "/gwc/rest/masstruncate")
+        self.assertIn(b"<layerName>topp:Roads_2024</layerName>", kwargs["data"])
+        self.dlg.gs.cached = ()  # GeoWebCache answers a 400 for such a layer
+        self.dlg._publish_qgis_layer(self.values(replace=True))
+        self.assertEqual(len(self.sent("POST")), 1)
+
+    def test_a_failed_truncate_is_a_warning_on_a_published_layer(self):
+        self.add_layer()
+        said = []
+        self.dlg.show_warning_message = said.append
+        self.dlg.show_success_message = said.append
+
+        def refuse(path, **kwargs):
+            raise RuntimeError("HTTP 403: Forbidden")
+
+        self.dlg.gs.rest_service.rest_client.post = refuse
+        self.dlg._publish_qgis_layer(self.values(replace=True))
+        self.assertEqual(
+            said,
+            [
+                "Layer 'Roads_2024' published.",
+                "Failed to truncate the tile cache of 'topp:Roads_2024': "
+                "HTTP 403: Forbidden",
+            ],
+        )
+
+    def test_field_names_wfs_cannot_write_are_named(self):
+        """The layer was published in green, and QGIS then read no feature of
+        it over WFS (measured on 2.28.5 and 3.0.2)."""
+        from qgis.core import QgsVectorLayer
+
+        layer = QgsVectorLayer(
+            "Point?crs=EPSG:4326&field=Pop 2020:integer&field=name:string"
+            "&field=100%:integer",
+            "Roads (2024)",
+            "memory",
+        )
+        self.project.addMapLayer(layer)
+        warnings = []
+        self.dlg.show_warning_message = warnings.append
+        self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn("'Roads_2024'", warnings[0])
+        self.assertIn("field names: 'Pop 2020', '100%'.", warnings[0])
+
     def test_a_cancel_after_the_upload_reports_the_layer_stopped(self):
         """Cancel on the waiting box of the metadata step: the upload still
         reported 'done', so a batch went on as if all of it was set."""
@@ -2467,6 +2827,23 @@ class TestPublishQgisLayer(unittest.TestCase):
 
         self.add_layer()
         self.dlg._publish_qgis_layer(self.values())
+        self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
+
+    def test_a_cancel_during_the_export_sends_nothing_and_leaves_no_file(self):
+        import glob
+        import tempfile
+
+        from tests.qgis.test_qgis_export import on_the_box, press_cancel
+
+        self.add_layer()
+        closed = on_the_box(self, press_cancel)
+        self.assertIsNone(
+            self.dlg._run_action(
+                lambda: self.dlg._publish_qgis_layer(self.values()), "Failed"
+            )
+        )
+        self.assertEqual(len(closed), 1)
+        self.assertEqual(self.sent("PUT"), [])
         self.assertEqual(glob.glob(f"{tempfile.gettempdir()}/gsm_publish_*"), [])
 
     def test_a_raster_picked_here_goes_down_the_coverage_store_path(self):
@@ -2585,7 +2962,7 @@ class TestVectorUploadRunsInATask(unittest.TestCase):
             }
         )
         self.assertIsNotNone(self.dlg._upload)  # the upload slot, not a load
-        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel")
+        self.assertEqual(self.dlg.btn_refresh.text(), "Cancel the upload")
 
         waited = 0
         while self.dlg._loading() and waited < 20000:
@@ -2930,6 +3307,22 @@ class TestSqlView(unittest.TestCase):
         form.set_values({"sql": "SELECT id, geom FROM t2"})
         self.assertTrue(self.dlg._view_changed(values, form.get_values()))
 
+    def test_windows_line_ends_in_the_query_are_no_change(self):
+        """GeoServer's web interface stores them. The editor kept them, so an
+        untouched Save wrote the query again, over anyone else's change."""
+        _caching, entry = STORED["metadata"]["entry"]
+        table = dict(entry["virtualTable"], sql="SELECT id, geom\r\nFROM t\r\n")
+        stored = dict(STORED, metadata={"entry": dict(entry, virtualTable=table)})
+        self.record([stored, stored])
+
+        class Untouched(ResourceFormDialog):
+            def exec(inner):
+                return QDialog.DialogCode.Accepted
+
+        with patch.object(tab_layers, "ResourceFormDialog", Untouched):
+            self.dlg._show_layer_info(["by_kind", "topp", "VECTOR", "pg"])
+        self.assertEqual({method for method, _, _ in self.sent}, {"get"})
+
     def test_a_new_sql_keeps_the_other_metadata(self):
         # A metadata PUT replaces the whole map (measured on 2.28.5).
         self.record([STORED, STORED])
@@ -3095,6 +3488,134 @@ class TestDimensions(unittest.TestCase):
         (_get, (method, body)) = sent
         keys = [e["@key"] for e in body["featureType"]["metadata"]["entry"]]
         self.assertEqual(keys, ["cachingEnabled", "time", "elevation"])
+
+
+class TestFreshCapabilities(unittest.TestCase):
+    def test_every_add_reads_the_capabilities_again(self):
+        """QGIS kept them, WMTS for a day and WFS for a minute: a layer that
+        was published after the first add could not be added."""
+        asked = []
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):  # noqa: N802
+                asked.append(self.path)
+                body = b'<WMS_Capabilities version="1.3.0"/>'
+                self.send_response(200)
+                self.send_header("Content-Type", "text/xml")
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.addCleanup(server.server_close)
+        self.addCleanup(server.shutdown)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(
+            f"http://127.0.0.1:{server.server_port}/geoserver/", credentials=("", "")
+        )
+        dlg._refuse_foreign_wfs = lambda workspace, url: None
+        settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+        self.addCleanup(settings.remove, key)
+        for kept in (None, 30):
+            if kept is not None:
+                settings.setValue(key, kept)
+            for protocol in tab_layers.PROTOCOLS:
+                for name in ("w s:one", "w s:two"):
+                    with self.subTest(protocol=protocol, name=name, kept=kept):
+                        asked.clear()
+                        dlg._server_layer(protocol, name, name)
+                        self.assertEqual(len(asked), 1, asked)
+                        self.assertEqual(settings.value(key), kept)
+        with tab_layers._fresh_capabilities("http://gs", "WMS"):
+            self.assertEqual(settings.value(key), 30)  # it is for WFS only
+        # Left there when QGIS quit while a layer was built.
+        settings.setValue(key, -1)
+        with tab_layers._fresh_capabilities("http://gs", "WFS"):
+            pass
+        self.assertIsNone(settings.value(key))
+
+    def test_a_cancelled_add_that_still_runs_leaves_the_setting_to_the_next(self):
+        """The first to end put QGIS's setting back under the other one, and
+        an unlucky order left it changed for good."""
+        settings, key = QgsSettings(), "qgis/wfsMemoryCacheDelay"
+        self.addCleanup(settings.remove, key)
+        for kept in (None, 30):
+            with self.subTest(kept=kept):
+                if kept is not None:
+                    settings.setValue(key, kept)
+                cancelled, again = (
+                    tab_layers._fresh_capabilities("http://gs", "WFS") for _ in range(2)
+                )
+                cancelled.__enter__()
+                again.__enter__()
+                cancelled.__exit__(None, None, None)
+                self.assertEqual(settings.value(key), -1)
+                again.__exit__(None, None, None)
+                self.assertEqual(settings.value(key), kept)
+
+
+class TestTilesOffered(unittest.TestCase):
+    """QGIS calls a layer valid that asks for tiles nobody has, and draws
+    nothing: "added to the project", and an empty map."""
+
+    PNG, JPEG = "image/png", "image/jpeg"
+    MVT = "application/vnd.mapbox-vector-tile"
+
+    def ask(self, formats, grids, project="EPSG:4326"):
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(url="http://gs/geoserver")
+        dlg._gwc_layer_detail = lambda name: {
+            "name": name,
+            "mimeFormats": formats,
+            "gridSubsets": [{"gridSetName": grid} for grid in grids],
+        }
+        dlg._gridset_fits = lambda name, crs: name != "EPSG:3035"
+        crs = QgsCoordinateReferenceSystem(project)
+        with patch.object(tab_layers, "QgsRasterLayer") as layer:
+            dlg._server_layer("WMTS", "topp:states", "states", crs)
+        uri = layer.call_args.args[0]
+        return tuple(
+            re.search(f"(?:^|&){key}=([^&]*)", uri).group(1)
+            for key in ("format", "tileMatrixSet")
+        )
+
+    def test_the_format_and_the_grid_are_ones_the_tile_cache_has(self):
+        png, jpeg, mvt = self.PNG, self.JPEG, self.MVT
+        web, wgs, swiss = "EPSG:900913", "EPSG:4326", "EPSG:2056"
+        for formats, grids, project, asked in (
+            ([jpeg, png], [wgs, web], wgs, (png, web)),
+            ([jpeg], [wgs, web], wgs, (jpeg, web)),
+            ([mvt, jpeg], [wgs], wgs, (jpeg, wgs)),
+            ([png], [swiss], wgs, (png, swiss)),
+            # The project's own grid is drawn as it is, any other one warped.
+            ([png], [wgs, web, swiss], swiss, (png, swiss)),
+            ([png], [wgs, web], swiss, (png, web)),
+            # Its axes are in the wrong order: QGIS would draw nothing.
+            ([jpeg], [web, "EPSG:3035"], "EPSG:3035", (jpeg, web)),
+            ([], [], wgs, (png, web)),
+        ):
+            with self.subTest(formats=formats, grids=grids, project=project):
+                self.assertEqual(self.ask(formats, grids, project), asked)
+
+    def test_a_tile_cache_without_images_is_refused(self):
+        with self.assertRaises(RuntimeError) as caught:
+            self.ask([self.MVT], ["EPSG:900913"])
+        self.assertIn(self.MVT, str(caught.exception))
+        self.assertIn("WMS", str(caught.exception))
+
+    def test_a_tile_cache_nobody_may_read_is_asked_for_the_usual(self):
+        dlg = SyncDialog()
+        dlg.plg_settings = FakePrefs(url="http://gs/geoserver")
+        dlg._gwc_layer_detail = lambda name: 1 / 0  # or a 403
+        with patch.object(tab_layers, "QgsRasterLayer") as layer:
+            dlg._server_layer("WMTS", "topp:states", "states")
+        uri = layer.call_args.args[0]
+        self.assertIn("format=image/png&", uri)
+        self.assertIn("&tileMatrixSet=EPSG:900913&", uri)
 
 
 class TestQualifiedWmts(unittest.TestCase):

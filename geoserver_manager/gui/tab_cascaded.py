@@ -541,6 +541,7 @@ class CascadedStoreTabMixin:
                 "label": translate("CascadedStoreTabMixin", "Workspace"),
                 "type": "combo",
                 "options": list(workspace_names),
+                "default": self._last_workspace,
                 "required": True,
             },
             {
@@ -614,7 +615,7 @@ class CascadedStoreTabMixin:
             )
             # As after an edit: a wrong address is stored all the same.
             self._warn_if_store_unreachable(
-                values["name"].strip(),
+                f"{values['workspace']}:{values['name'].strip()}",
                 lambda: self._cascaded_layer_names(
                     values["workspace"],
                     values["name"].strip(),
@@ -783,6 +784,7 @@ class CascadedStoreTabMixin:
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
         after = dlg.get_values()
+        self._last_workspace = ws_name
         body = self._cascaded_store_changes(as_typed(before), after)
         if not body:
             return
@@ -800,7 +802,7 @@ class CascadedStoreTabMixin:
                 )
             )
             self._warn_if_store_unreachable(
-                name,
+                f"{ws_name}:{name}",
                 lambda: self._cascaded_layer_names(ws_name, name, kind, available=True),
             )
             self._load_cascaded_stores()
