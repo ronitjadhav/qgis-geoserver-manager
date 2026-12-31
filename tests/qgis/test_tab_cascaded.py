@@ -655,6 +655,20 @@ class TestNamesInPaths(unittest.TestCase):
         )
 
 
+class TestEditedStoresWorkspace(unittest.TestCase):
+    def test_the_next_form_starts_there(self):
+        dlg = SyncDialog()
+        dlg.gs = FakeGS()
+
+        class Saving(ResourceFormDialog):
+            def exec(inner):
+                return QDialog.DialogCode.Accepted
+
+        with patch("geoserver_manager.gui.tab_cascaded.ResourceFormDialog", Saving):
+            dlg._show_cascaded_store_info(REMOTE_ROW)
+        self.assertEqual(dlg._last_workspace, REMOTE_ROW[1])
+
+
 class TestLayersViewerIsAViewer(unittest.TestCase):
     """Its primary button used to be *Delete layer*: Enter on a details dialog
     destroyed. It is a viewer now; deleting is the Layers tab's job."""

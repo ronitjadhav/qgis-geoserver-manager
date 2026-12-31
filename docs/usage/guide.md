@@ -20,6 +20,8 @@ The Layers tab of a connected dialog.
 - **Right column:** the actions of each row. Frequent actions are buttons.
   The other actions are in the **More** menu (or the **Actions** menu, when
   every action is in the menu).
+- **Under the table:** the messages. A success closes by itself. An error stays
+  until you close it, or until the same connection or store works.
 - **Bottom:** the page buttons, then **Refresh**, **Settings** and the
   connection status. With 2 or more saved connections, a list beside the
   status switches to another server and reloads the open tab.
@@ -29,19 +31,27 @@ Working with a list:
 - **Search** filters the list by every column loaded so far (see
   [Good to know](#good-to-know)). Press Ctrl+F to go to the search box.
   Press Esc to clear it. Press Enter to go from the search box to the results.
+  A row must match every word you type. A full name, such as `topp:states`,
+  also works.
 - **Sort** by a column: click its header. Click the header again to reverse
   the order.
 - **Open** a resource: click its name, or select the row and press Enter.
   The **Workspace** column opens that workspace.
 - **Delete** the selected rows with **Delete Selected**, or with the Del key.
+  To select more than one row, hold Ctrl or Shift as you click.
+- **Read** a value that its column cuts short: hold the mouse over it.
+
+When the same list is loaded again, after a save or a **Refresh**, it keeps
+your search, your page and the row you selected.
 
 Opening a form or a details view reads from the server first. If the server
 is slow to answer, a **Waiting for GeoServer** box appears, with **Cancel**.
-A server that went away never freezes QGIS. A save waits the same way. Its
-request is already sent, so after a **Cancel** the server can still apply
-it, and the tab reloads when GeoServer answers. Until then, the task list of
-QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit before the
-save ends.
+A server that went away never freezes QGIS. For some reads that take many
+requests, such as a sort of a long list, the box shows the progress. A save waits the
+same way. Its request is already sent, so after a **Cancel** the server can
+still apply it, and the tab reloads when GeoServer answers. Until then, the
+task list of QGIS shows **GeoServer Manager: saving…**, and QGIS does not quit
+before the save ends.
 
 A form refuses bad input before it closes, and keeps what you typed. Bad
 input is a name that is taken, a layer that is not on the server, or a zoom
@@ -54,7 +64,9 @@ recursively: a workspace takes its stores, layers and styles with it.
 
 ## Workspaces
 
-A workspace groups stores, layers and styles, like a folder.
+A workspace groups stores, layers and styles, like a folder. A form that adds
+a store or publishes a layer starts in the workspace of the last form you
+saved.
 
 ```{figure} ../static/screenshots/workspaces.png
 :alt: The Workspaces tab, listing the server's workspaces
@@ -157,10 +169,14 @@ A coverage store holds raster data, such as a GeoTIFF.
 ```
 
 The last source uploads your raster. The plugin writes it to a compressed
-GeoTIFF first, unless it already is a plain local GeoTIFF. GeoServer then
-creates the store, the coverage and the layer in one request. Tick
-**Replace it if it already exists** to overwrite an earlier upload. The form
-refuses a layer without an EPSG code before anything is sent.
+GeoTIFF first, unless it already is a plain local GeoTIFF. A GeoTIFF with its
+position or its CRS in a file beside it (`.aux.xml`, `.tfw`) is written too,
+because GeoServer gets the `.tif` alone. GeoServer then
+creates the store, the coverage and the layer in one request. The name, the
+title and the abstract follow the raster you pick, until you edit them. Tick
+**Replace it if it already exists** to overwrite an earlier upload. The
+plugin then also empties the tile cache of the layer. The form refuses a
+layer without an EPSG code before anything is sent.
 
 **Click a name** to edit a store: its name, URL, description, and whether it
 is enabled. A rename keeps its coverages and layers. After a save, a warning
@@ -216,7 +232,7 @@ WMTS.
 - **A layer from this QGIS project:** the plugin uploads a vector as a
   GeoPackage, and a raster as a GeoTIFF. GeoServer creates the store and the
   layer in one request. The QGIS symbology of a vector becomes its default
-  style.
+  style. See [what a style from QGIS loses](#what-a-style-from-qgis-loses).
 - **A SQL view of a database store:** a layer made from a query on a
   PostGIS store, or on another database store. See [SQL views](#sql-views).
 
@@ -227,13 +243,36 @@ WMTS.
 Publishing a table. The **Table** list only offers the tables not published yet.
 ```
 
+A project layer is written to a file before the upload. When that takes a
+moment, a box shows the progress, with **Cancel**. The field `fid` of a vector
+becomes the id of its features, as in every GeoPackage. When its values repeat
+or are text, for example after a merge, it becomes an attribute instead.
+
 The upload runs as a QGIS task. The task bar shows its progress, and the
-**Refresh** button turns into **Cancel**. The plugin first makes the layer
-name safe for GeoServer: spaces and symbols become `_`, and accents are
-dropped (*Rivière* becomes *Riviere*). The plugin reprojects a vector whose CRS has
-no EPSG code to EPSG:4326 on the way. It refuses a raster in such a CRS
-instead, because rasters are uploaded as they are: reproject the raster in
-QGIS first.
+**Refresh** button turns into **Cancel the upload**, in each tab. GeoServer
+answers most tabs only after it has the whole file, so another tab can say
+*Loading…* until then.
+
+The plugin first makes the layer name safe for GeoServer: spaces and symbols
+become `_`, and accents are dropped (*Rivière* becomes *Riviere*). The plugin
+reprojects a vector whose CRS has no EPSG code to EPSG:4326 on the way. It
+refuses a raster in such a CRS instead, because rasters are uploaded as they
+are: reproject the raster in QGIS first.
+
+The form takes the name, the title, the abstract and the keywords from the
+QGIS layer. They follow the layer you pick, until you edit them.
+
+Tick **Replace it if it already exists** to upload the data of a layer again.
+The plugin then empties the tile cache of the layer, so that maps show the
+new data. A layer group keeps its own tiles: truncate them in the
+**Tile Cache** tab. A vector layer keeps the title, the abstract and the
+keywords it has on the server, unless you type new ones. GeoServer resets the
+title and the keywords of a raster, so the form sends those of QGIS again.
+
+A field name such as *Pop 2020* or *2020_pop* breaks WFS: clients such as
+QGIS read nothing of the layer. A style that uses the field can fail too. The
+plugin warns about these names after the upload. Use the letters a to z,
+digits and `_`, with a letter first.
 
 ### SQL views
 
@@ -264,7 +303,7 @@ says why, so the layer keeps working.
 
 | Icon | Action | What it does |
 | :--- | :----- | :----------- |
-| Layers with a plus | **Add to QGIS** | Load the layer as WMS, WMTS or (for a vector) WFS. With the encrypted store, the project file holds only an authentication id, never the password. |
+| Layers with a plus | **Add to QGIS** | Load the layer as WMS, WMTS or (for a vector) WFS. A WMS comes in the CRS of the project. It comes in EPSG:4326 when GeoServer cannot draw it there, or when the layer goes far beyond the area of that CRS. A WMTS comes in the gridset with the name of the project's CRS (*EPSG:2056*) when the layer is cached in it, else in EPSG:900913 or in the first gridset it is cached in. With the encrypted store, the project file holds only an authentication id, never the password. |
 | Eye | **Preview** | Show the layer on a map inside QGIS, without adding it to the project. |
 | Browser with an arrow | **Preview in a browser** | Open GeoServer's own preview page on the extent of the layer. |
 | Brush | **Set style** | Pick the default style, and the other styles a client can ask for. |
@@ -347,8 +386,11 @@ A layer group publishes several layers as one.
 
 **Create a Layer Group:** give it a name, a title, an abstract and a mode.
 Then add the layers on the **Layers** tab: pick one (or type its name) and
-click the plus. Each row has a style picker; a blank one keeps the layer's
-own default. The arrows move the selected row up or down. A row can also
+click the plus. For a group in a workspace, the lists offer the layers, groups
+and styles of that workspace, and the global groups and styles. Such a group
+cannot hold a global group with something of another workspace in it: the form
+then says so. Each row has a style picker; a blank one keeps the
+layer's own default. The arrows move the selected row up or down. A row can also
 name another group, to nest it. GeoServer works out the bounds. An **Earth
 Observation Tree** also needs a root layer and its style (the default style
 of the layer when left blank).
@@ -399,16 +441,21 @@ Styles decide how GeoServer draws a layer.
   the SVG and image files its symbols draw. GeoServer takes SVG, PNG, JPEG,
   BMP and GIF files with a style. An icon in another format stops the
   upload, and the message names it, so that you can convert it. What QGIS
-  cannot write as SLD, such as a heatmap, stops the upload with the reason
-  QGIS gives. QGIS 4.2 and newer write a label made from an expression; older
-  versions refuse it. GeoServer refuses a function it does not know, such as
-  `upper`, and the message names it.
+  cannot write as SLD at all, such as a heatmap or a gradient, stops the
+  upload with the reason QGIS gives. QGIS 4.2 and newer write a label made
+  from an expression; older versions refuse it. GeoServer refuses a function
+  it does not know, such as `upper`, and the message names it. Smaller
+  differences do not stop the upload: see
+  [what a style from QGIS loses](#what-a-style-from-qgis-loses).
 
 You pick the QGIS layer from QGIS's own layer list, with the icon of each
-layer. Two layers with the same name are two entries.
+layer. Two layers with the same name are two entries. An image from a web
+service (WMS, WMTS or XYZ) has no style of its own, so the list leaves it out.
 
 CSS, YSLD and MBStyle need their GeoServer extension. Without it, GeoServer
 refuses the style, and the message says so.
+
+The file or the QGIS layer also gives the style its name, until you type one.
 
 **Click a name** to view the style, with the legend GeoServer draws for it.
 The form opens on the **Definition** tab: edit the definition and save, to
@@ -431,7 +478,8 @@ Row actions:
 - **Apply to a QGIS layer** puts the style of the server on a vector layer
   of the project. QGIS cannot load an SLD into a raster layer. The plugin
   fetches the icons of the style from GeoServer. A CSS or YSLD style arrives
-  as GeoServer converts it to SLD.
+  as GeoServer converts it to SLD. When the style has an opacity, it replaces
+  the opacity of the layer, because QGIS applies both.
 - **Save to disk** saves the definition to a file.
 - **Copy** makes a new style from the same definition, under another name or
   in another workspace. The icons and fill images that an SLD points to
@@ -442,6 +490,27 @@ Row actions:
 - **Delete** deletes the style. GeoServer keeps its file in the data
   directory only as a `.bak` backup. Layers that used the style fall back to
   the default style of GeoServer.
+
+### What a style from QGIS loses
+
+SLD holds less than a style in QGIS. The plugin sends hatched fills, marker
+shapes and the opacity of the layer in a form GeoServer draws. For these
+parts of a style, a message after the upload says what GeoServer draws
+without:
+
+| In QGIS | On GeoServer |
+| :------ | :----------- |
+| Sizes in map units | The number becomes pixels. A symbol keeps its sizes when all of them are in map units and the CRS of the project is in metres. |
+| Data-defined values | The fixed value of the symbol. A marker keeps its data-defined rotation. |
+| Opacity of a symbol | Lost, except for a simple fill. The opacity of the layer is kept, except for an SVG fill. |
+| Dense fill patterns | An empty fill. |
+
+GeoServer does not know 14 of the marker shapes of QGIS, such as `heart` and
+`octagon`. With one of them, every map of the layer is an error. So the plugin
+stops the upload, and the message names the shape. Choose another one in QGIS.
+
+Blending modes, draw effects and the grouping of points (cluster,
+displacement) also stay in QGIS. No message says so.
 
 ## Tile cache
 
@@ -555,7 +624,8 @@ Right-click a layer in the **Layers** panel of QGIS to find the
 **GeoServer Manager** submenu:
 
 - **Push style to GeoServer…** sends the symbology of the layer to the
-  matching server layer. You confirm the target and the style name first.
+  matching server layer. You confirm the target and the style name first. See
+  [what a style from QGIS loses](#what-a-style-from-qgis-loses).
 - **Apply style from GeoServer…** puts the style of the server layer on the
   QGIS layer. It is greyed out for a raster layer, because QGIS cannot load
   an SLD into one.
@@ -565,14 +635,21 @@ Right-click a layer in the **Layers** panel of QGIS to find the
   appears in the table when it lands.
 - With several layers selected, the entry reads **Publish 3 layers to
   GeoServer…**. One short form asks for the workspace, **Replace** and the
-  style, and lists the name each layer gets. The layers then upload one
-  after another. The plugin reports a layer that fails, and skips it.
-  **Cancel** stops the rest, and a closing message says what was published
-  and what was not. The plugin refuses two layers that would get the same
+  style, and lists the name each layer gets. The title, the abstract and the
+  keywords of each layer come from QGIS too. A vector that the plugin
+  replaces keeps those of the server. The layers then upload one after
+  another. The plugin reports a layer that fails, and skips it. **Cancel the
+  upload** stops the rest, and a closing message says what was published and
+  what was not. The plugin refuses two layers that would get the same
   GeoServer name before anything is sent: rename one in QGIS first.
 
+An image from a web service (WMS, WMTS or XYZ) has no data and no style to
+send. **Push style** and **Publish** are greyed out for it, and the tooltip
+says why. The same goes for a raster whose source is missing.
+
 For the two style entries, the plugin matches a layer loaded from the server
-through its source, and any other layer by its name.
+through its source, and any other layer by its name. The name **Publish**
+gives a layer matches too: *Cycle routes (2024)* finds `Cycle_routes_2024`.
 
 ## Keyboard shortcuts
 
@@ -584,6 +661,8 @@ through its source, and any other layer by its name.
 | Enter | open the selected row |
 | Del | delete the selected rows |
 | Tab, then Enter or Space | use the button of a row |
+| Tab, in a form | go to the next field, also from a list or a table. In a code editor (a style, a SQL query, parameter filters), Tab indents the text |
+| F2, in a list of a form | edit the selected row; typing replaces its text |
 
 ## When the connection fails
 
@@ -598,6 +677,7 @@ The status line at the bottom of the dialog says what went wrong:
 | Certificate not trusted | this machine does not trust the TLS certificate | for a private CA, set `REQUESTS_CA_BUNDLE` (see [a private certificate authority](installation.md#a-private-certificate-authority)); untick the check only as a last resort |
 | Authentication failed | GeoServer refused the user name or password (HTTP 401) | check them in **Settings** |
 | Not allowed | the account is not allowed to use the REST API (HTTP 403): GeoServer accepted it, but no REST rule lets it in, or a proxy in front of GeoServer blocks `/rest` | ask a GeoServer administrator for REST access (`rest.properties`) |
+| GeoServer not available | a web server or a load balancer answered, but GeoServer behind it does not (HTTP 502, 503 or 504) | wait for GeoServer to start, or ask its administrator. The URL is most likely right |
 | Not the base URL | the URL is another address of the server, such as the `…/geoserver/web/?0` of the web interface, a REST URL or an OWS URL | put the base URL the message names in **Settings** |
 | Redirected | the address sends every request elsewhere, such as `http://` to `https://`; a save sent through a redirect can arrive empty | put the address the message names in **Settings** |
 | HTTP error *N* | something answered, but not the REST API | check the URL; it usually ends in `/geoserver` |
@@ -633,6 +713,8 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   all services reach, such as PostGIS, instead.
 - An error answer carries no reason: a refused style says HTTP 400, without
   the line and column GeoServer found wrong.
+- A resource with a plus sign or an accent in its name does not open: the
+  server refuses such an address. Rename it on the web interface.
 - After you change a workspace's namespace URI, the WFS service no longer
   finds that workspace's layers. A new workspace also cannot take the old
   URI. A catalog reload repairs both: on the **Server** tab, open
@@ -644,13 +726,21 @@ On GeoServer Cloud (measured on 2.28.5.1, 2.28.6 and 3.0.2):
   again. The names come first. The other columns of the page on screen
   follow a moment later, and show "…" until then. So a large server does not
   load the details of every row up front. The search box matches the
-  columns loaded so far; sorting on a column loads it for every row first.
+  columns loaded so far. If no row matches, press Enter: the search then loads
+  every column of every row, and looks again. A result that says "so far" can
+  miss rows. To see all of them, clear the search and sort on the column
+  first: that loads it for every row.
 - Deleting a store created from an upload leaves the uploaded file in the
   data directory of GeoServer.
 - The TLS setting of the plugin does not reach the WMS and WFS layers of
   QGIS. A layer added to QGIS uses the certificate handling of QGIS. For a
   private CA, import the CA into the certificate manager of QGIS (see
   [a private certificate authority](installation.md#a-private-certificate-authority)).
+- A web server in front of GeoServer can limit the size of an upload. The
+  limit of nginx is 1 MB, unless `client_max_body_size` says otherwise. A larger
+  upload fails with HTTP 413.
+- When the connection breaks during a save, the message says that GeoServer may
+  have made the change all the same. Press **Refresh** before you try again.
 - Behind a proxy, GeoServer writes its own idea of its address into its
   capabilities. That is the **Proxy base URL** of the Global settings on the
   Server tab, or else the host name the proxy passes on. When that is not the

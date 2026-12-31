@@ -203,6 +203,12 @@ class TestLifecycle(unittest.TestCase):
         settle(lambda: self.dlg._task is None)
         self.assertEqual(landed, ["rows"])
 
+    def test_an_action_ends_cleanly_when_its_dialog_is_gone(self):
+        # The plugin unloaded while a layer was exported: taking the wait
+        # cursor off the deleted dialog was a Python error.
+        dlg = GeoServerMainDialog()
+        self.assertTrue(dlg._run_action(lambda: sip.delete(dlg), "Failed"))
+
     def test_an_abandoned_save_holds_off_a_refresh_until_it_ends(self):
         # Its remaining requests read self.gs: a profile switch meanwhile
         # sent the rest of the save to the other server.
@@ -771,6 +777,45 @@ class TestConnection(unittest.TestCase):
         )
         QApplication.processEvents()
         self.assertEqual(dlg.lbl_status.text(), "Not connected")
+
+    def test_a_refresh_does_not_wait_for_requests_that_hang(self):
+        # On a line that died they hold all eight slots for 120 s. On a slow
+        # server each Refresh added eight more: it must not, there.
+        dlg = connected_dialog(self)
+        self.addCleanup(dlg.close)
+        release, held, results = threading.Event(), [], []
+
+        def hang(item):
+            held.append(item)
+            release.wait(10)
+
+        lost = threading.Thread(
+            target=lambda: results.extend(dlg._fan_out(hang, range(8)))
+        )
+        lost.start()
+        self.addCleanup(lost.join)
+        self.addCleanup(release.set)
+        settle(lambda: len(held) == 8)
+
+        def refreshed():
+            new = []
+            dlg.refresh_ui()
+            settle(lambda: dlg.gs is not None and dlg._task is None, timeout=5)
+            load = threading.Thread(target=lambda: new.extend(dlg._fan_out(str, [1])))
+            load.start()
+            self.addCleanup(load.join)
+            load.join(0.5)
+            return new
+
+        waiting = refreshed()
+        self.assertEqual(waiting, [])
+        dlg_main._REQUEST_SLOTS.last_move -= 11  # none came back since: it died
+        settle(lambda: waiting, timeout=3)  # without another Refresh
+        self.assertEqual(waiting, [("1", None)])
+        self.assertEqual(refreshed(), [("1", None)])
+        release.set()
+        lost.join()
+        self.assertEqual(len(results), 8)  # each gave its own slot back
 
     def test_a_superseded_probe_leaves_the_newer_refresh_alone(self):
         # Its cancel set "Not connected" over the new probe's "Connecting…".

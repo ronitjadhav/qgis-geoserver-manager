@@ -872,6 +872,28 @@ class LayerGroupTabMixin:
                 )
             ),
         )
+
+        def offer(label):
+            """The layers, groups and styles that a group in this workspace takes."""
+            workspace_name, styles, problem = scope(label), style_names, ""
+            try:
+                if workspace_name:
+                    styles = self._wait_for(lambda: self._style_choices(workspace_name))
+            except Exception as error:
+                problem = self._error_text(error)
+            dlg.refuse(problem)
+            dlg.get_widget("layers").offer(
+                self._same_workspace(workspace_name, layer_names + group_names),
+                {1: ["", *styles]},
+            )
+            root = dlg.get_widget("root_layer")
+            chosen = root.currentText()
+            for index in range(root.count() - 1, 0, -1):  # 0 is "(pick a layer)"
+                root.removeItem(index)
+            root.addItems(self._same_workspace(workspace_name, layer_names))
+            root.setCurrentIndex(max(0, root.findText(chosen)))
+
+        dlg.on_value_changed("workspace", offer)
         self._wire_group_form(dlg)
         if dlg.exec() != QDialog.DialogCode.Accepted:
             return
@@ -918,11 +940,18 @@ class LayerGroupTabMixin:
         the style simply dropped, so the group would quietly render with the
         layers' default styles and the plugin would report success.
         """
-        for reference in sorted({style for style in styles if style}):
-            workspace_name, _, name = reference.rpartition(":")
-            if not self._resource_exists(
-                self.gs.get_style_definition, name, workspace_name or None
-            ):
+        wanted = {style for style in styles if style}
+        known = set()
+        for workspace_name in {style.rpartition(":")[0] for style in wanted}:
+            prefix = f"{workspace_name}:" if workspace_name else ""
+            known.update(
+                prefix + self._name_of(style)
+                for style in self._fetch_list(
+                    self.gs.get_styles, workspace_name or None
+                )
+            )
+        for reference in sorted(wanted):
+            if reference not in known:
                 raise ValueError(
                     translate(
                         "LayerGroupTabMixin", "No style '{}' on the server."
@@ -930,9 +959,9 @@ class LayerGroupTabMixin:
                 )
 
     def _check_group_rows(self, values, workspace_name, known_layers, known_groups):
-        """Refuse layer rows GeoServer would drop or refuse. Reads only (one
-        GET per style and per global group, and the root layer's): the form
-        runs it behind the waiting box before it closes."""
+        """Refuse layer rows GeoServer would drop or refuse. Reads only (the
+        lists of styles, one GET per global group, and the root layer's): the
+        form runs it behind the waiting box before it closes."""
         self._group_publishables(
             values["layers"], workspace_name, known_layers, known_groups
         )
@@ -1016,9 +1045,10 @@ class LayerGroupTabMixin:
         """
         name, workspace_name = row_data[0], scope(row_data[1])
         qualified = f"{workspace_name}:{name}" if workspace_name else name
+        crs = QgsProject.instance().crs()
 
         def build():
-            return self._valid_layer(self._server_layer("WMS", qualified, name))
+            return self._valid_layer(self._server_layer("WMS", qualified, name, crs))
 
         layer = self._fetch(
             build,

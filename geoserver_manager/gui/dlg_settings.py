@@ -158,7 +158,6 @@ class ConfigOptionsPage(QgsOptionsPageWidget):
 
         # misc
         settings.debug_mode = self.opt_debug.isChecked()
-        settings.version = __version__
 
         self._commit_fields()
         # Profiles edited but not shown: their connection and credentials,
@@ -649,9 +648,6 @@ class ConfigOptionsPage(QgsOptionsPageWidget):
 
 class PlgOptionsFactory(QgsOptionsWidgetFactory):
     """Factory for options widget."""
-
-    def __init__(self) -> None:
-        super().__init__()
 
     def icon(self) -> QIcon:
         return icon("plugin")

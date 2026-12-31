@@ -13,6 +13,10 @@ files in extras/ and add them to sys.path at plugin startup.
 import importlib
 import logging
 import sys
+import threading
+import time
+from functools import wraps
+from types import SimpleNamespace
 
 # PyQGIS
 from qgis.core import Qgis
@@ -123,6 +127,71 @@ def widen_json_errors():
     )
 
 
+def quote_plus_signs():
+    """Quote a plus sign in the paths the library requests.
+
+    TODO(#1): its path builders take a name as it is (row 50), and GeoServer
+    reads "+" in a path as a space. Deleting the coverage store "a+b" deleted
+    "a b" (measured on 2.28.5). Other signs are quoted by `requests`, or
+    refused by `_addressable`. GeoServer Cloud refuses every path with a "%"
+    (400 on 3.0.2, 500 on 2.28.6), so a space goes there as the "+" it reads.
+    """
+    from geoservercloud.services.restclient import RestClient
+
+    def quoted(send):
+        send = getattr(send, "__wrapped__", send)  # a plugin reload runs this again
+
+        @wraps(send)
+        def send_quoted(client, path, *args, **kwargs):
+            path = path.replace("+", "%2B")
+            if getattr(client, "cloud", False):
+                path = path.replace("%20", "+").replace(" ", "+")
+            return send(client, path, *args, **kwargs)
+
+        return send_quoted
+
+    for verb in ("get", "post", "put", "delete"):
+        setattr(RestClient, verb, quoted(getattr(RestClient, verb)))
+
+
+def keep_connections():
+    """Let the library's reads share their connections.
+
+    TODO(#1): row 73. RestClient calls requests.get, which opens a connection
+    for every request, and with HTTPS shakes hands each time. The adapters
+    hold the connections, so the reads of 4 seconds share them. Then a new set
+    starts: a server (Apache after 5 seconds) or a firewall can have dropped
+    an idle connection. A write opens its own, so none meets a dropped one.
+    """
+    import requests
+    from geoservercloud.services import restclient
+    from urllib3.exceptions import ProtocolError
+
+    kept, lock = {}, threading.Lock()
+
+    def get(url, **kwargs):
+        # A Session per read, as in requests.get: no cookie outlives its read.
+        session = requests.Session()
+        # Apart by verify: requests before 2.32 gave an unverified connection
+        # to a verified read. time.time: a suspend stops the monotonic clock.
+        verify, now = kwargs.get("verify"), time.time()
+        with lock:
+            made, adapters = kept.get(verify, (0, None))
+            if abs(now - made) > 4:
+                made, adapters = kept[verify] = (now, session.adapters)
+        session.adapters = adapters
+        try:
+            return session.get(url, **kwargs)
+        except requests.ConnectionError as error:
+            # Dropped just as it was used again: read on a connection of its own.
+            if not isinstance(error.args[0], ProtocolError):
+                raise
+            with requests.Session() as own:
+                return own.get(url, **kwargs)
+
+    restclient.requests = SimpleNamespace(**{**vars(requests), "get": get})
+
+
 def ensure_dependencies() -> bool:
     """Ensure geoservercloud is installed and importable.
 
@@ -166,6 +235,8 @@ def ensure_dependencies() -> bool:
     if _try_import():
         _report_resolved_version(logger)
         widen_json_errors()
+        quote_plus_signs()
+        keep_connections()
         return True
 
     logger(
@@ -179,6 +250,8 @@ def ensure_dependencies() -> bool:
     if _try_import(logger):
         _report_resolved_version(logger)
         widen_json_errors()
+        quote_plus_signs()
+        keep_connections()
         return True
 
     # 3. All methods failed

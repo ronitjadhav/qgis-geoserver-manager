@@ -7,9 +7,7 @@ Used as a mixin for GeoServerMainDialog.
 """
 
 import json
-import threading
 from pathlib import Path
-from types import SimpleNamespace
 from urllib.parse import quote
 
 from qgis.core import Qgis
@@ -21,6 +19,7 @@ from qgis.PyQt.QtWidgets import QDialog, QFileDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL, PENDING, global_label, scope
 from geoserver_manager.toolbelt.payload import unwrap
+from geoserver_manager.toolbelt.qgis_export import geoserver_name
 from geoserver_manager.toolbelt.rest import ows_exception, summarise_body
 from geoserver_manager.toolbelt.sld import (
     SLD_1_0,
@@ -28,6 +27,7 @@ from geoserver_manager.toolbelt.sld import (
     icon_package,
     icons_for_qgis,
     layer_to_sld,
+    lost_in_sld,
     relative_hrefs,
     sld_content_type,
     sld_outline,
@@ -386,7 +386,6 @@ class StyleTabMixin:
                 "required": editable,
                 "group": translate("StyleTabMixin", "Definition"),
                 "min_height": 320,
-                "max_height": None,  # grow with the dialog
                 "code": _CODE_LANGUAGES.get(style_format, True),
                 "wide": True,
                 "help": (
@@ -825,6 +824,25 @@ class StyleTabMixin:
             ok_label=translate("StyleTabMixin", "Upload"),
             validate=self._form_check(self._check_new_style),
         )
+        name, picker = dlg.get_widget("name"), dlg.get_widget("qgis_layer")
+        file = dlg.get_widget("file")
+        suggested = [""]
+
+        def suggest(text):
+            """The file's or the layer's own name, until one is typed."""
+            if text and name.text().strip() in ("", suggested[0]):
+                suggested[0] = geoserver_name(text)
+                name.setText(suggested[0])
+
+        def source_picked(source):
+            if source == _SOURCE_QGIS:
+                suggest(picker.currentText())
+            elif source == _SOURCE_FILE:
+                suggest(Path(file.filePath()).stem)
+
+        file.fileChanged.connect(lambda path: suggest(Path(path).stem))
+        picker.currentTextChanged.connect(suggest)
+        dlg.on_value_changed("source", source_picked)
         dlg.on_value_changed(
             "source", lambda source: self._on_style_source_changed(dlg, source)
         )
@@ -837,14 +855,19 @@ class StyleTabMixin:
         failure = translate("StyleTabMixin", "Failed to upload style '{}'").format(
             values["name"]
         )
+        lost = ""
         if values.get("source") == _SOURCE_QGIS:
             # The export reads a live QGIS layer, so it stays on the GUI thread
             # (invariant 9); the upload is then a pasted SLD, off it.
-            sld = self._fetch(
-                lambda: layer_to_sld(values["qgis_layer"]), failure, in_worker=False
+            layer = values["qgis_layer"]
+            export = self._fetch(
+                lambda: (layer_to_sld(layer), lost_in_sld(layer)),
+                failure,
+                in_worker=False,
             )
-            if sld is None:
+            if export is None:
                 return
+            sld, lost = export
             values = dict(values, source=_SOURCE_PASTE, format="sld", sld=sld)
         uploaded = self._run_action(
             lambda: self._wait_for_save(lambda: self._create_style_from_values(values)),
@@ -856,6 +879,8 @@ class StyleTabMixin:
                     values["name"]
                 )
             )
+            if lost:
+                self.show_warning_message(lost)
             self._load_styles()
         elif uploaded is False:
             # Refused after the form closed: back in the form, as typed (a
@@ -1220,13 +1245,9 @@ class StyleTabMixin:
     def _show_style_users(self, row_data):
         """List the layers and layer groups that use a style."""
         name, workspace_name = row_data[0], scope(row_data[1])
-        # The waiting box's Cancel starts no more GETs, as in _complete_rows.
-        stop = threading.Event()
-        halt = SimpleNamespace(isCanceled=stop.is_set, setProgress=lambda _value: None)
-        users = self._fetch(
-            lambda: self._style_users(name, workspace_name, halt),
+        users = self._fetch_cancellable(
+            lambda task: self._style_users(name, workspace_name, task),
             translate("StyleTabMixin", "Failed to find what uses '{}'").format(name),
-            stop=stop,
         )
         if users is None:
             return

@@ -554,7 +554,10 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
         self.errors, self.successes = [], []
         self.dlg.show_error_message = self.errors.append
         self.dlg.show_success_message = self.successes.append
-        self.dlg._warn_if_reaches_nothing = lambda values: None
+        self.checked = []
+        self.dlg._warn_if_store_unreachable = lambda name, read, was=None: (
+            self.checked.append((name, was))
+        )
         self.dlg._load_datastores = lambda: None
 
     def edit(self, meanwhile, **typed):
@@ -609,6 +612,12 @@ class TestEditMeetsTheServerAsItIsNow(unittest.TestCase):
         self.assertEqual(sent["connection_parameters"]["charset"], "UTF-8")
         # Left out of the PUT, so GeoServer keeps theirs.
         self.assertIsNone(sent["description"])
+
+    def test_the_check_after_a_rename_knows_the_old_name(self):
+        # The warning about the old name closes only then.
+        self.dlg._rename_datastore = lambda *names: None
+        self.edit(lambda gs: None, name="new")
+        self.assertEqual(self.checked, [("topp:new", "topp:shp")])
 
 
 # GET /rest/workspaces/sf/datastores/sf.json on 2.27: no "type" at all.
@@ -706,7 +715,7 @@ class TestStoreWithoutAType(unittest.TestCase):
         self.assertIn("not a valid name", str(caught.exception))
 
     def test_it_opens_in_the_parameter_editor_and_saves_without_a_type(self):
-        self.dlg._warn_if_reaches_nothing = lambda values: None
+        self.dlg._warn_if_reaches_nothing = lambda *args, **kwargs: None
         self.dlg._load_datastores = lambda: None
         errors = []
         self.dlg.show_error_message = errors.append
@@ -921,6 +930,37 @@ class TestWfsForm(unittest.TestCase):
         self.assertEqual(values["raw_params"]["user"], "u")
 
 
+class TestTheNextFormStartsThere(unittest.TestCase):
+    def test_the_workspace_of_the_last_form_saved_is_the_next_ones(self):
+        """Every form started on the first workspace of the server."""
+        dlg = SyncDialog()
+        names = ["cite", "sf", "topp"]
+
+        def starts_on():
+            return [
+                ResourceFormDialog(title="t", fields=fields(names)).get_values()[
+                    "workspace"
+                ]
+                for fields in (
+                    dlg._datastore_fields,
+                    dlg._coverage_store_fields,
+                    dlg._cascaded_store_fields,
+                    dlg._publish_fields,
+                )
+            ]
+
+        check = dlg._form_check(lambda values: None)
+        self.assertEqual(starts_on(), ["cite"] * 4)
+        check({"workspace": "topp"})
+        self.assertEqual(starts_on(), ["topp"] * 4)
+        # A global style, or a form without a workspace, says nothing of it.
+        check({"workspace": "(global)"})
+        check({"name": "g"})
+        self.assertEqual(starts_on(), ["topp"] * 4)
+        names.remove("topp")  # deleted, or another server
+        self.assertEqual(starts_on(), ["cite"] * 4)
+
+
 class TestStoreReachAndReset(unittest.TestCase):
     """A saved store is checked at once, and can be reset."""
 
@@ -934,7 +974,7 @@ class TestStoreReachAndReset(unittest.TestCase):
 
         dlg._available_tables = unreachable
         dlg._warn_if_reaches_nothing({"workspace": "topp", "name": "pg"})
-        self.assertIn("'pg' was saved, but GeoServer cannot read it", warnings[0])
+        self.assertIn("'topp:pg' was saved, but GeoServer cannot read it", warnings[0])
         self.assertIn("Connection refused", warnings[0])
 
     def test_a_store_that_answers_says_nothing_more(self):

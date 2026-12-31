@@ -581,6 +581,27 @@ class GwcTabMixin:
             headers={"Content-Type": "text/xml"},
         )
 
+    def _drop_old_tiles(self, ws_name, name, values):
+        """Truncate a layer's cache once Replace gave it another file.
+
+        GeoServer does it for a new style, not for a new file: the old data
+        stayed on every tile (measured on 2.28.5 and 3.0.2). Runs in the
+        upload's worker: self.gs is its client, as a Refresh is refused while
+        it runs. Raises nothing, as the layer is published: returns the
+        warning to show, in a list, or none. An uncached layer has no tiles.
+        """
+        layer = f"{ws_name}:{name}"
+        try:
+            if values.get("replace") and self._gwc_layer_exists(layer):
+                self._do_truncate_gwc_layer(layer)
+        except Exception as error:
+            warning = translate(
+                "GwcTabMixin", "Failed to truncate the tile cache of '{}': {}"
+            ).format(layer, self._error_text(error))
+            self.log(warning, log_level=Qgis.MessageLevel.Warning)
+            return [warning]
+        return []
+
     def _do_remove_gwc_layer(self, name):
         """Delete the cache configuration and the tiles; the layer itself stays."""
         workspace, _, layer = name.rpartition(":")
@@ -1182,6 +1203,13 @@ class GwcTabMixin:
         """REST path of one gridset's XML, by its name, quoted."""
         return f"{self._gwc_base()}/gridsets/{quote(name, safe=':')}.xml"
 
+    def _gridset_fits(self, name, crs):
+        """Whether QGIS places the tiles of this gridset right: its axes are in
+        the order of its CRS. The form of 1.1.0 always wrote the east first."""
+        answer = self._raw_rest("get", self._gridset_path(name))
+        north_first = self._parse_xml(answer.text).findtext("yCoordinateFirst")
+        return (north_first == "true") == crs.hasAxisInverted()
+
     def _custom_gridset_names(self):
         """The gridsets a user made: the ones that can be deleted.
 
@@ -1225,13 +1253,14 @@ class GwcTabMixin:
             "description": root.findtext("description") or "",
         }
 
-    def _gridset_xml(self, values, extent, meters_per_unit):
+    def _gridset_xml(self, values, extent, meters_per_unit, north_first):
         """A new gridset's XML. Pure.
 
         Level 0 holds the whole extent in one tile, and each level halves the
         resolution, as GeoServer's web interface computes it. GeoWebCache
         stores metersPerUnit 1.0 when it is missing, which gave a geographic
-        gridset a scale of 781 for 86 million (measured on 2.28.5).
+        gridset a scale of 781 for 86 million (measured on 2.28.5). Without
+        yCoordinateFirst, QGIS drew nothing in a CRS with the north first.
         """
         tile = int(values["tile_size"])
         minx, miny, maxx, maxy = extent
@@ -1255,12 +1284,15 @@ class GwcTabMixin:
             + f"<resolutions>{resolutions}</resolutions>"
             + f"<metersPerUnit>{meters_per_unit!r}</metersPerUnit>"
             + "<pixelSize>2.8E-4</pixelSize>"
-            + f"<tileHeight>{tile}</tileHeight><tileWidth>{tile}</tileWidth></gridSet>"
+            + f"<tileHeight>{tile}</tileHeight><tileWidth>{tile}</tileWidth>"
+            + f"<yCoordinateFirst>{str(north_first).lower()}</yCoordinateFirst>"
+            + "</gridSet>"
         )
 
     def _gridset_frame(self, values):
-        """(extent, metersPerUnit) of a new gridset, from QGIS's CRS: the
-        typed extent, or the CRS's area of use when it is empty."""
+        """(extent, metersPerUnit, whether the north comes first) of a new
+        gridset, from QGIS's CRS: the typed extent, or the CRS's area of use
+        when it is empty."""
         crs = QgsCoordinateReferenceSystem(
             "EPSG:{}".format(self._epsg_number(values["epsg"]))
         )
@@ -1286,7 +1318,7 @@ class GwcTabMixin:
         unit = QgsUnitTypes.fromUnitToUnitFactor(
             crs.mapUnits(), Qgis.DistanceUnit.Meters
         )
-        return extent, unit
+        return extent, unit, crs.hasAxisInverted()
 
     def _check_new_gridset(self, values):
         """Refuse a gridset that exists or cannot be built. Reads only."""
@@ -1303,11 +1335,11 @@ class GwcTabMixin:
         """Create the gridset. TODO(#1): create_gridset(epsg) PUTs one of three
         shipped definitions only (row 84). Workaround: PUT the XML (201)."""
         self._check_new_gridset(values)
-        extent, meters_per_unit = self._gridset_frame(values)
+        frame = self._gridset_frame(values)
         self._raw_rest(
             "put",
             self._gridset_path(values["name"]),
-            data=self._gridset_xml(values, extent, meters_per_unit).encode("utf-8"),
+            data=self._gridset_xml(values, *frame).encode("utf-8"),
             headers=_XML,
         )
 

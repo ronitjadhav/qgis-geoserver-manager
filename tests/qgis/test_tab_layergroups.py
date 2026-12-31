@@ -12,7 +12,11 @@ Usage from the repo root folder:
 import json
 from unittest.mock import patch
 
-from qgis.core import QgsCoordinateTransformContext, QgsRectangle
+from qgis.core import (
+    QgsCoordinateReferenceSystem,
+    QgsCoordinateTransformContext,
+    QgsRectangle,
+)
 from qgis.PyQt.QtWidgets import QDialog
 from qgis.testing import start_app, unittest
 
@@ -179,7 +183,9 @@ class FakeGS:
         return ([], 200)
 
     def get_styles(self, workspace_name=None):
-        return ([{"name": "simple_roads"}, {"name": "line"}], 200)
+        self.calls.append(("get_styles", workspace_name))
+        names = ("disputed",) if workspace_name else ("simple_roads", "line")
+        return ([{"name": name} for name in names], 200)
 
     def get_style_definition(self, name, workspace_name=None):
         self.calls.append(("get_style_definition", name, workspace_name))
@@ -372,22 +378,33 @@ class TestCreateLayerGroup(unittest.TestCase):
     def posted(self):
         return [call for call in self.dlg.gs.calls if call[0] == "POST"]
 
-    def test_a_create_checks_each_style_once(self):
-        """The form's check ran again inside the save, and the save then built
-        the publishables, which checks again: three GETs per style."""
+    def test_a_create_reads_the_list_of_styles_once(self):
+        """The save looked up each style with a request of its own, and each
+        one waited for the one before it."""
         self.dlg._create_layer_group_from_values(
             {
                 "name": "g",
                 "workspace": GLOBAL,
                 "mode": "SINGLE",
-                "layers": rows("topp:tasmania_roads = simple_roads"),
+                "layers": rows(
+                    "topp:tasmania_roads = simple_roads\ntopp:tasmania_roads = line"
+                ),
             },
             ["topp:tasmania_roads"],
             ["tasmania"],
         )
-        checks = [c for c in self.dlg.gs.calls if c[0] == "get_style_definition"]
-        self.assertEqual(checks, [("get_style_definition", "simple_roads", None)])
+        checks = [c for c in self.dlg.gs.calls if "style" in c[0]]
+        self.assertEqual(checks, [("get_styles", None)])
         self.assertEqual(len(self.posted()), 1)
+        self.dlg.gs.calls.clear()
+        self.dlg.gs.get_styles = lambda ws: (
+            self.dlg.gs.calls.append(ws),
+            ([{"name": "line"}], 200),
+        )[1]
+        self.dlg._check_styles_exist(["line", "topp:line", "", "line"])
+        self.assertCountEqual(self.dlg.gs.calls, [None, "topp"])
+        with self.assertRaisesRegex(ValueError, "No style 'topp:other'"):
+            self.dlg._check_styles_exist(["line", "topp:other"])
 
     def test_the_create_form_lists_the_workspaces_once(self):
         asked = []
@@ -396,6 +413,76 @@ class TestCreateLayerGroup(unittest.TestCase):
         with patch.object(tab_layergroups, "ResourceFormDialog", Recording):
             self.dlg._add_layer_group()
         self.assertEqual(asked, [1])
+
+    def test_the_create_form_offers_what_its_workspace_can_hold(self):
+        """It offered the layers of every workspace, which the save refuses,
+        and none of the chosen workspace's own styles."""
+        self.dlg.gs.get_styles = lambda ws=None: (
+            [{"name": "own" if ws else "line"}],
+            200,
+        )
+        with patch.object(tab_layergroups, "ResourceFormDialog", Recording):
+            self.dlg._add_layer_group()
+        form = Recording.opened[-1]
+        table = form.get_widget("layers")
+        offered = lambda: [  # noqa: E731
+            table.picker.itemText(i) for i in range(table.picker.count())
+        ]
+        everything = offered()
+        self.assertIn("nurc:mosaic", everything)
+
+        form.set_values({"workspace": "topp"})
+        self.assertEqual(
+            offered(),
+            ["topp:tasmania_roads", "eo_group", "solo", "tasmania", "topp:roads_group"],
+        )
+        self.assertEqual(table.picker.currentText(), "")  # nothing is picked
+        table.set_rows([["topp:tasmania_roads", ""]])
+        styles = table.table.cellWidget(0, 1)
+        self.assertEqual(
+            [styles.itemText(i) for i in range(styles.count())],
+            ["", "line", "topp:own"],
+        )
+
+        def refused(workspace_name=None):
+            raise RuntimeError("HTTP 500: boom")
+
+        self.dlg.gs.get_styles = refused
+        form.set_values({"workspace": "empty"})  # its styles cannot be read
+        self.assertEqual(form._validation_label.text(), "HTTP 500: boom")
+        self.assertEqual(offered(), ["eo_group", "solo", "tasmania"])
+        self.assertEqual(table.rows()[0][0], "topp:tasmania_roads")  # rows stay
+        form.set_values({"workspace": GLOBAL})
+        self.assertEqual(offered(), everything)
+        self.assertTrue(form._validation_label.isHidden())
+
+    def test_another_workspace_keeps_what_the_form_holds(self):
+        """A layer picked but not added yet was dropped: the group was then
+        created without it, and nothing was said."""
+        self.dlg.gs.get_styles = lambda ws=None: (
+            [{"name": "own" if ws else "line"}],
+            200,
+        )
+        with patch.object(tab_layergroups, "ResourceFormDialog", Recording):
+            self.dlg._add_layer_group()
+        form = Recording.opened[-1]
+        table, root = form.get_widget("layers"), form.get_widget("root_layer")
+        table.set_rows([["topp:tasmania_roads", "line"]])
+        table.picker.setCurrentText("tasmania")
+        form.set_values({"root_layer": "topp:tasmania_roads"})
+        form.set_values({"workspace": "topp"})
+        self.assertEqual(table.pending(), "tasmania")  # Save asks for it
+        self.assertEqual(table.rows(), [["topp:tasmania_roads", "line"]])
+        texts = lambda combo: [  # noqa: E731
+            combo.itemText(i) for i in range(combo.count())
+        ]
+        # The row added before has the styles of the new workspace too.
+        styles = table.table.cellWidget(0, 1)
+        self.assertEqual(texts(styles), ["", "line", "topp:own"])
+        self.assertEqual(texts(root), ["(pick a layer)", "topp:tasmania_roads"])
+        self.assertEqual(form.get_values()["root_layer"], "topp:tasmania_roads")
+        form.set_values({"workspace": "empty"})  # it has no layer to pick
+        self.assertEqual(form.get_values()["root_layer"], "")
 
     def test_global_group_payload(self):
         self.dlg._create_layer_group_from_values(
@@ -487,7 +574,7 @@ class TestCreateLayerGroup(unittest.TestCase):
             ["", {"name": "simple_roads"}, {"name": "ne:disputed"}],
         )
         # a workspace-qualified style is looked up in its own workspace
-        self.assertIn(("get_style_definition", "disputed", "ne"), self.dlg.gs.calls)
+        self.assertIn(("get_styles", "ne"), self.dlg.gs.calls)
 
     def test_a_style_that_does_not_exist_is_refused_not_dropped(self):
         # GeoServer answers 201 and silently drops an unknown style, which would
@@ -1040,21 +1127,36 @@ class TestDeleteAndAddToQgis(unittest.TestCase):
             def isValid(inner):
                 return True
 
+            def extent(inner):
+                return "the extent"
+
         self.dlg.plg_settings = FakePrefs(credentials=("", ""), auth_cfg_id="abc123")
+        crs = QgsCoordinateReferenceSystem("EPSG:2154")
+        drawn = []
+        self.dlg._draws_in = lambda *args: drawn.append(args) or len(drawn) == 3
         with (
             patch.object(tab_layers, "QgsRasterLayer", FakeLayer),
             patch.object(tab_layergroups.QgsProject, "instance") as instance,
         ):
+            instance().crs.return_value = crs
             self.dlg._add_group_to_qgis(["tasmania", GLOBAL, "SINGLE", "2"])
             self.dlg._add_group_to_qgis(["roads_group", "topp", "CONTAINER", "1"])
-        self.assertEqual(instance.call_count, 2)
+            self.dlg._add_group_to_qgis(["tasmania", GLOBAL, "SINGLE", "2"])
+        self.assertEqual(instance().addMapLayer.call_count, 3)
+        self.assertEqual(
+            drawn, [(crs, workspace, "the extent") for workspace in ("", "topp", "")]
+        )
+        self.assertEqual(
+            [uri.partition("&")[0] for uri, _name, _provider in built],
+            ["crs=EPSG:4326"] * 3 + ["crs=EPSG:2154"],
+        )
         self.assertIn("layers=tasmania&", built[0][0])  # global: the bare name
         self.assertIn("url=http://gs.example.org/geoserver/ows&", built[0][0])
         # a workspace group: bare too, on its workspace's own service
         self.assertIn("layers=roads_group&", built[1][0])
         self.assertIn("url=http://gs.example.org/geoserver/topp/ows&", built[1][0])
         self.assertIn("authcfg=abc123", built[0][0])
-        self.assertEqual([provider for _uri, _name, provider in built], ["wms", "wms"])
+        self.assertEqual({provider for _uri, _name, provider in built}, {"wms"})
 
 
 class TestPreviewInBrowser(unittest.TestCase):

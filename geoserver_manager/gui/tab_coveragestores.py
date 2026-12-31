@@ -373,7 +373,9 @@ class CoverageStoreTabMixin:
                 )
             )
             self._warn_if_store_unreachable(
-                saved, lambda: self._fetch_list(self.gs.get_coverages, ws_name, saved)
+                f"{ws_name}:{saved}",
+                lambda: self._fetch_list(self.gs.get_coverages, ws_name, saved),
+                was=f"{ws_name}:{name}",
             )
             self._load_coverage_stores()
 
@@ -704,6 +706,7 @@ class CoverageStoreTabMixin:
                 "label": translate("CoverageStoreTabMixin", "Workspace"),
                 "type": "combo",
                 "options": list(workspace_names),
+                "default": self._last_workspace,
                 "required": True,
             },
             {
@@ -865,7 +868,7 @@ class CoverageStoreTabMixin:
             # A wrong path is stored all the same (measured): say so now,
             # as the edit form does, not at the first publish.
             self._warn_if_store_unreachable(
-                values["name"],
+                f"{values['workspace']}:{values['name']}",
                 lambda: self._fetch_list(
                     self.gs.get_coverages, values["workspace"], values["name"]
                 ),
@@ -999,10 +1002,10 @@ class CoverageStoreTabMixin:
         is all *Replace* needs. The data is copied: later edits in QGIS do not
         reach it, and deleting the store leaves the file in the data directory.
 
-        The layer, its CRS, the name check and the export happen here on the
-        GUI thread (a live QGIS layer, invariant 9), and raise into the
-        caller's _run_action: a Cancel during the checks is an Abandoned, which
-        stops a batch. The PUTs then stream in a task through _upload_file,
+        The layer, its CRS and the name check happen here on the GUI thread (a
+        live QGIS layer, invariant 9). The export is waited for here. All raise
+        into the caller's _run_action, a Cancel as an Abandoned, which stops a
+        batch. The PUTs then stream in a task through _upload_file,
         with progress and Cancel. `layer` is given when the Layers tab's
         *Publish a Layer* routes a raster here; else it is the one the
         coverage-store form picked.
@@ -1039,9 +1042,11 @@ class CoverageStoreTabMixin:
             "could not be set",
         ).format(name)
         landed = []
+        stale = []  # why the tile cache kept the old data
 
         def after(client):
             landed.append(True)  # the file is stored
+            stale.extend(self._drop_old_tiles(ws_name, name, values))
             if metadata:
                 # A partial coverage PUT merges (measured), so the SRS, bounds
                 # and grid read from the file stay. TODO(#1): update_coverage(
@@ -1050,7 +1055,10 @@ class CoverageStoreTabMixin:
                 try:
                     raw_rest(client, "put", metadata_path, json={"coverage": metadata})
                 except Exception as error:  # the raster itself is published
-                    raise PartlySaved(f"{partly}: {self._error_text(error)}") from error
+                    reasons = [f"{partly}: {self._error_text(error)}", *stale]
+                    raise PartlySaved(
+                        ". ".join(reason.rstrip(".") for reason in reasons)
+                    ) from error
 
         def published(_result):
             self.show_success_message(
@@ -1059,6 +1067,8 @@ class CoverageStoreTabMixin:
                     "Raster '{}' uploaded and published as a layer.",
                 ).format(name)
             )
+            for reason in stale:
+                self.show_warning_message(reason)
             # The user may have moved to another tab while it uploaded.
             self._reload_current_tab()
 
@@ -1200,14 +1210,13 @@ class CoverageStoreTabMixin:
         source = local_geotiff_path(layer)
         if source is not None:
             return source, None
-        # The export runs here and holds the dialog for a big raster;
-        # QgsRasterFileWriterTask is the upgrade path if that ever hurts.
         folder = Path(tempfile.mkdtemp(prefix="gsm_publish_"))
         try:
-            return export_to_geotiff(layer, folder / f"{name}.tif"), folder
+            source = export_to_geotiff(layer, folder / f"{name}.tif", parent=self)
         except Exception:
             shutil.rmtree(folder, ignore_errors=True)
             raise
+        return source, folder
 
     def _delete_coverage_store(self, row_data):
         """Delete a single coverage store after confirmation."""

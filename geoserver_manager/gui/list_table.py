@@ -18,6 +18,7 @@ from qgis.PyQt.QtWidgets import (
     QComboBox,
     QHBoxLayout,
     QHeaderView,
+    QLineEdit,
     QSpinBox,
     QTableWidget,
     QTableWidgetItem,
@@ -68,10 +69,9 @@ class ListTable(QWidget):
         choices=(),
         ordered=False,
         read_only=False,
-        parent=None,
         unique=False,
     ):
-        super().__init__(parent)
+        super().__init__()
         self._columns = [dict(column) for column in columns]
         self._read_only = read_only
         self._unique = unique
@@ -81,6 +81,7 @@ class ListTable(QWidget):
         self.table = QTableWidget(0, len(self._columns))
         self.table.setHorizontalHeaderLabels([c["label"] for c in self._columns])
         self.table.verticalHeader().setVisible(False)
+        self.table.setTabKeyNavigation(False)  # Tab goes to the next field
         self.table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.table.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
         header = self.table.horizontalHeader()
@@ -151,6 +152,21 @@ class ListTable(QWidget):
         button.clicked.connect(slot)
         return button
 
+    def offer(self, choices, options):
+        """Replace what the picker and the combos of these columns offer. What
+        is picked or typed in them stays."""
+        combos = [(self.picker, choices)]
+        for column, values in options.items():
+            self._columns[column]["options"] = values
+            for index in range(self.table.rowCount()):
+                combos.append((self.table.cellWidget(index, column), values))
+        for combo, values in combos:
+            text = combo.currentText()
+            combo.clear()
+            combo.addItems(list(values))
+            combo.setCurrentIndex(-1)
+            combo.setCurrentText(text)
+
     # -- Rows ----------------------------------------------------------------
 
     def set_rows(self, rows):
@@ -184,7 +200,7 @@ class ListTable(QWidget):
                 if spec.get("placeholder"):  # what a blank cell means
                     cell.lineEdit().setPlaceholderText(spec["placeholder"])
                 cell.setEnabled(not self._read_only)
-                self.table.setCellWidget(index, column, cell)
+                self._place(index, column, cell)
             elif kind == "spin":
                 cell = QSpinBox()
                 # One below the minimum is "no value", shown as none_text:
@@ -198,11 +214,22 @@ class ListTable(QWidget):
                 cell.setSpecialValueText(spec.get("none_text", "-"))
                 cell.setValue(cell.minimum() if number is None else number)
                 cell.setReadOnly(self._read_only)
-                self.table.setCellWidget(index, column, cell)
+                self._place(index, column, cell)
             else:
                 self.table.setItem(
                     index, column, QTableWidgetItem("" if value is None else str(value))
                 )
+            if column:  # Qt does not measure a widget that comes after its row
+                self.table.resizeColumnToContents(column)
+
+    def _place(self, index, column, cell):
+        """Put an editor in a cell, with the column's name for a screen reader."""
+        for part in (cell, *cell.findChildren(QLineEdit)):
+            part.setAccessibleName(self._columns[column]["label"])
+        cells = self.table.viewport().findChildren((QComboBox, QSpinBox))
+        self.table.setCellWidget(index, column, cell)
+        # Tab reached the editor of a new row only after Save and Cancel.
+        self.setTabOrder(cells[-1] if cells else self.table, cell)
 
     def _cell(self, index, column):
         widget = self.table.cellWidget(index, column)
