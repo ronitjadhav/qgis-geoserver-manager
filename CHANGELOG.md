@@ -146,6 +146,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/), and the vers
 - **Changed.** **Upload a Style** suggests the name of the file or the layer.
 - **Changed.** A form that adds a store or publishes a layer starts in the
   workspace of the last form you saved.
+- **Fixed.** Most forms lost what was typed when GeoServer refused the save, or
+  when the connection was cut. Examples are a new datastore with its password,
+  a layer group and the server's settings. The form now opens again as it was
+  left, with the reason in it. Only a failed upload still reports in the
+  message bar.
+- **Fixed.** A layer or a raster published from QGIS while another upload runs
+  keeps its form, and says so there.
+- **Fixed.** When GeoServer takes a style but does not make it the default of
+  the layer, the message says so. It said that the upload had failed.
 - **Fixed.** Every save of a SQL view's layer wrote its query again when the
   query had Windows line ends, as GeoServer's web interface stores it. That
   removed a change that someone else made to the query in between.

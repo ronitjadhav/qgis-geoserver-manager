@@ -4256,6 +4256,11 @@ Als Nächstes öffnet sich die Einstellungsseite. Geben Sie dort URL, Benutzerna
         <translation>Stil '{}' bleibt unverändert.</translation>
     </message>
     <message>
+        <location filename="../../gui/tab_layers.py" line="1580" />
+        <source>Style '{}' uploaded, but not made the default style of '{}'</source>
+        <translation>Stil '{}' hochgeladen, aber nicht als Standardstil von '{}' festgelegt</translation>
+    </message>
+    <message>
         <location filename="../../gui/tab_layers.py" line="1522" />
         <source>'{}' styled from '{}'.</source>
         <translation>'{}' hat den Stil von '{}' erhalten.</translation>

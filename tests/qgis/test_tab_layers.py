@@ -36,7 +36,7 @@ from geoserver_manager.gui import tab_layers, tab_layers_publish
 from geoserver_manager.gui.dlg_main import GeoServerMainDialog
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import FakePrefs, SyncDialog
+from tests.qgis.sync_dialog import FakePrefs, SyncDialog, refusal
 
 start_app()
 
@@ -3418,10 +3418,26 @@ class TestSqlView(unittest.TestCase):
         # A proxy 502 or a dropped connection says nothing about the SQL.
         self.record([STORED, ConnectionError("Connection reset")])
         after = dict(SQL_VALUES, name="pts", srs="EPSG:4326", sql="SELECT 2")
-        with self.assertRaises(RuntimeError) as ctx:
+        with self.assertRaises(PartlySaved) as ctx:
             self.dlg._save_view("topp", "pg", after)
         self.assertIn("saved, but reading it back failed", str(ctx.exception))
         self.assertEqual([method for method, _, _ in self.sent], ["get", "put", "get"])
+
+    def test_a_saved_view_that_cannot_be_read_is_not_called_unsaved(self):
+        # "Layer saved, but not its SQL view: The SQL view was saved, but …"
+        def saved(*args):
+            raise PartlySaved("The SQL view was saved, but reading it back failed")
+
+        self.dlg._save_view = saved
+        self.dlg._raw_rest = lambda *args, **kwargs: None
+        self.dlg._check_layer_edit = lambda *args: None
+        before = dict(SQL_VALUES, name="pts", srs="EPSG:4326", title="Points")
+        after = dict(before, title="New", sql="SELECT 2")
+        with self.assertRaises(PartlySaved) as ctx:
+            self.dlg._save_layer(
+                ["pts", "topp", tab_layers.VECTOR, "pg"], before, after
+            )
+        self.assertTrue(str(ctx.exception).startswith("The SQL view was saved"))
 
     def test_an_edit_keeps_the_views_own_srid(self):
         # The data's CRS and the layer's declared SRS differ on purpose.
@@ -3917,7 +3933,6 @@ class TestRefusedLayerEditReopens(unittest.TestCase):
         }
         dlg._load_layers = lambda: None
         errors = []
-        dlg.show_error_message = errors.append
         attempts = []
 
         def refuse(row, before, after):
@@ -3934,12 +3949,13 @@ class TestRefusedLayerEditReopens(unittest.TestCase):
                     inner.get_widget("title").setText("Roads, typed")
                     inner.get_widget("srs").setText("EPSG:999999")
                     return QDialog.DialogCode.Accepted
+                errors.append(refusal(inner))
                 return QDialog.DialogCode.Rejected  # the user gives up
 
         with patch.object(tab_layers, "ResourceFormDialog", Editing):
             dlg._show_layer_info(["roads", "topp", "VECTOR", "pg"])
         self.assertEqual(attempts, ["Roads, typed"])
-        self.assertEqual(len(errors), 1)
+        self.assertIn("calculating native bounds", errors[0])
         self.assertEqual(len(opened), 2)
         self.assertEqual(opened[1]["title"], "Roads, typed")  # as typed
         self.assertEqual(opened[1]["srs"], "EPSG:999999")

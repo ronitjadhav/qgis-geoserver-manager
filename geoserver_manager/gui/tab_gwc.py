@@ -29,7 +29,6 @@ from qgis.core import (
 )
 from qgis.PyQt import sip
 from qgis.PyQt.QtCore import QCoreApplication, QTimer
-from qgis.PyQt.QtWidgets import QDialog
 
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL, PENDING
@@ -793,9 +792,10 @@ class GwcTabMixin:
             validate=lambda values: self._gwc_xml_with_values(xml_text, values),
         )
         before = dlg.get_values()  # as the form gives it back untouched
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_gwc_layer, name, before)
 
+    def _submit_gwc_layer(self, dlg, name, before):
+        """Save the edit form; `before` is what it gave back untouched."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(
@@ -804,6 +804,7 @@ class GwcTabMixin:
             translate("GwcTabMixin", "Failed to save the tile cache of '{}'").format(
                 name
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("GwcTabMixin", "Tile cache of '{}' saved.").format(name)
@@ -851,9 +852,10 @@ class GwcTabMixin:
             # stays in the form, with the rest of what was typed.
             validate=self._form_check(self._check_new_gwc_layer),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_gwc_layer)
 
+    def _submit_new_gwc_layer(self, dlg):
+        """Cache the layer the Add form picked."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(
@@ -862,6 +864,7 @@ class GwcTabMixin:
             translate("GwcTabMixin", "Failed to cache '{}'").format(
                 values.get("layer", "")
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("GwcTabMixin", "'{}' is now cached.").format(values["layer"])
@@ -1088,8 +1091,11 @@ class GwcTabMixin:
             lambda gridset: dlg.set_extent_crs("bounds", crs.get(gridset))
         )
         dlg.set_extent_crs("bounds", crs.get(dlg.get_widget("gridset").currentText()))
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_seed, row_data)
+
+    def _submit_seed(self, dlg, row_data):
+        """Start the task the form describes, then show the task list."""
+        name = row_data[0]
         values = dlg.get_values()
         # A truncate deletes tiles, like the row action, which asks first.
         if values["type"] == "truncate" and not self._confirm_delete(
@@ -1113,6 +1119,7 @@ class GwcTabMixin:
                 )
             ),
             translate("GwcTabMixin", "Failed to start the task on '{}'").format(name),
+            form=dlg,
         ):
             self._show_seed_tasks(row_data)
 
@@ -1517,14 +1524,17 @@ class GwcTabMixin:
         epsg.textChanged.connect(
             lambda _text: dlg.get_widget("extent").isValid() or retarget()
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_gridset)
+
+    def _submit_new_gridset(self, dlg):
+        """Create the gridset of the form."""
         values = dlg.get_values()
         if self._run_action(
             lambda: self._wait_for_save(lambda: self._put_gridset(values)),
             translate("GwcTabMixin", "Failed to create gridset '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("GwcTabMixin", "Gridset '{}' created.").format(values["name"])

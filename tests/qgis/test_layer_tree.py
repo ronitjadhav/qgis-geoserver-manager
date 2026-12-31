@@ -173,10 +173,17 @@ class FakeForm:
 
     def __init__(self, **kwargs):
         self.kwargs = kwargs
+        self.refused = []
         FakeForm.opened.append(self)
 
     def exec(self):
         return QDialog.DialogCode.Accepted
+
+    def run(self, save, *context):
+        save(self, *context)
+
+    def refuse(self, text):
+        self.refused.append(text)
 
     def get_values(self):
         return dict(FakeForm.values)
@@ -559,15 +566,33 @@ class TestPush(MenuCase):
         self.assertIn("left as it is", text)
         self.assertEqual(level, Qgis.MessageLevel.Info)
 
-    def test_a_failing_upload_lands_in_the_message_bar(self):
+    def test_a_failing_upload_lands_in_the_form(self):
         def boom(*args):
             raise RuntimeError("HTTP 500: boom")
 
         self.dlg._push_qgis_style = boom
         self.push()
-        text, level = self.iface.bar.messages[-1]
-        self.assertIn("boom", text)
-        self.assertEqual(level, Qgis.MessageLevel.Critical)
+        (said,) = FakeForm.opened[0].refused
+        self.assertIn("boom", said)
+        self.assertEqual(self.iface.bar.messages, [])
+
+    def test_an_uploaded_style_that_is_not_the_default_is_no_failed_upload(self):
+        # It read "Failed to upload the style", and a second Save would have
+        # asked to replace the style of the first one.
+        del self.dlg._push_qgis_style  # the dialog's own, from here on
+
+        def refuse(*args):
+            raise RuntimeError("HTTP 403: Access denied")
+
+        self.dlg._resource_exists = lambda *args: False
+        self.dlg._create_style = lambda *args, **kwargs: None
+        self.dlg._put_layer = refuse
+        self.push()
+        self.assertEqual(FakeForm.opened[0].refused, [])
+        ((text, level),) = self.iface.bar.messages
+        self.assertIn("Style 'states' uploaded, but", text)
+        self.assertIn("HTTP 403: Access denied", text)
+        self.assertEqual(level, Qgis.MessageLevel.Warning)
 
     def test_a_cancelled_upload_says_the_style_may_still_change(self):
         # A Cancel on the save's waiting box once said nothing.
@@ -590,6 +615,18 @@ class TestPush(MenuCase):
                 )
             ],
         )
+        self.assertEqual(FakeForm.opened[0].refused, [])  # it can still land
+
+    def test_a_wait_stopped_before_the_upload_gives_the_form_back(self):
+        from geoserver_manager.toolbelt.rest import Abandoned
+
+        def cancel(*args):
+            raise Abandoned()
+
+        self.dlg._push_qgis_style = cancel
+        self.push()
+        self.assertEqual(len(FakeForm.opened[0].refused), 1)
+        self.assertEqual(self.iface.bar.messages, [])
 
     def test_its_boxes_belong_to_the_window_of_qgis(self):
         """Over the GeoServer window, minimised, nobody saw the question, and

@@ -10,7 +10,6 @@ import re
 
 from qgis.core import Qgis
 from qgis.PyQt.QtCore import QCoreApplication
-from qgis.PyQt.QtWidgets import QDialog
 
 from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL
@@ -682,9 +681,10 @@ class WorkspaceTabMixin:
             ok_label=translate("WorkspaceTabMixin", "Create"),
             validate=self._form_check(self._check_new_workspace),
         )
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(self._submit_new_workspace)
 
+    def _submit_new_workspace(self, dlg):
+        """Create the workspace of the Add form."""
         values = dlg.get_values()
         warning = []
         if self._run_action(
@@ -694,6 +694,7 @@ class WorkspaceTabMixin:
             translate("WorkspaceTabMixin", "Failed to create workspace '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("WorkspaceTabMixin", "Workspace '{}' created.").format(
@@ -778,9 +779,21 @@ class WorkspaceTabMixin:
             )
             self._on_service_own_changed(dlg, service, box.isChecked())
         before = dlg.get_values()  # as the form gives it back untouched
-        if dlg.exec() != QDialog.DialogCode.Accepted:
-            return
+        dlg.run(
+            self._submit_workspace,
+            old_name,
+            is_default,
+            wms_settings,
+            services,
+            uri,
+            before,
+        )
 
+    def _submit_workspace(
+        self, dlg, old_name, is_default, wms_settings, services, uri, before
+    ):
+        """Save the edit form: `before` is what it gave back untouched, the
+        rest what the server had when it opened."""
         values = dlg.get_values()
         # The default's own box is locked and ticked: not a request to set it.
         values["set_default"] = values["set_default"] and not is_default
@@ -799,6 +812,7 @@ class WorkspaceTabMixin:
             translate("WorkspaceTabMixin", "Failed to update workspace '{}'").format(
                 values["name"]
             ),
+            form=dlg,
         ):
             self.show_success_message(
                 translate("WorkspaceTabMixin", "Workspace '{}' saved.").format(

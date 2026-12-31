@@ -21,7 +21,7 @@ from geoserver_manager.gui.dlg_resource_form import ResourceFormDialog
 from geoserver_manager.gui.scope import GLOBAL
 from geoserver_manager.gui.tab_workspaces import WorkspaceTabMixin
 from geoserver_manager.toolbelt.rest import PartlySaved
-from tests.qgis.sync_dialog import SyncDialog, answer_next_box
+from tests.qgis.sync_dialog import SyncDialog, answer_next_box, refusal
 
 start_app()
 
@@ -714,10 +714,11 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
     def setUp(self):
         self.dlg = SyncDialog()
         self.gs = self.dlg.gs = FakeGS()
-        self.warnings, self.successes = [], []
-        self.dlg.show_warning_message = self.warnings.append
+        self.refusals, self.successes = [], []
         self.dlg.show_success_message = self.successes.append
-        self.dlg.show_error_message = lambda text: self.fail(f"unexpected: {text}")
+        self.dlg.show_warning_message = self.dlg.show_error_message = lambda text: (
+            self.fail(f"unexpected: {text}")
+        )
 
     def save(self, edit, meanwhile=lambda gs: None):
         """Open 'ne' (its own WMS and WFS settings), edit, let another client
@@ -726,6 +727,9 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
 
         class Editing(ResourceFormDialog):
             def exec(inner):
+                if refusal(inner):  # back after the save: give up
+                    self.refusals.append(refusal(inner))
+                    return QDialog.DialogCode.Rejected
                 edit(inner)
                 meanwhile(gs)
                 return QDialog.DialogCode.Accepted
@@ -766,16 +770,16 @@ class TestEditSendsOnlyWhatChanged(unittest.TestCase):
 
     def test_settings_removed_meanwhile_are_not_recreated(self):
         wms = "/rest/services/wms/workspaces/ne/settings.json"
-        errors = []
-        self.dlg.show_error_message = errors.append
         puts = self.save(
             lambda form: form.get_widget("wms_title").setText("Maps"),
             meanwhile=lambda gs: gs.gone.add(wms),
         )
         self.assertEqual(puts, [])
-        self.assertEqual(self.successes + self.warnings, [])  # nothing was saved
-        (error,) = errors
-        self.assertIn("own WMS settings were removed since the form opened", error)
+        self.assertEqual(self.successes, [])
+        # Nothing was saved, so it does not say "Workspace 'ne' saved, but".
+        (said,) = self.refusals
+        self.assertIn("Failed to update workspace 'ne'", said)
+        self.assertIn("own WMS settings were removed since the form opened", said)
 
     def test_an_edit_without_a_rename_is_one_put_not_a_post_that_409s(self):
         self.dlg._save_workspace(
