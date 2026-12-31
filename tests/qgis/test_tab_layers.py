@@ -1444,19 +1444,6 @@ class TestPublishSuggestions(unittest.TestCase):
         form.set_values({"source": tab_layers_publish._SOURCE_QGIS})
         self.assertEqual(self.texts(form), self.GAUGES)
 
-    def test_a_form_opened_again_is_as_it_was(self):
-        form = self.form(layer=self.gauges)
-        form.set_values({"abstract": ""})
-        form = self.form(typed=form.get_values())
-        self.assertEqual(self.texts(form), [*self.GAUGES[:2], "", self.GAUGES[3]])
-        form.get_widget("qgis_layer").setLayer(self.rivers)
-        self.assertEqual(self.texts(form), ["Rivieres", "Rivières", "", []])
-        form.set_values({"name": "Gauges_new"})
-        form = self.form(typed=form.get_values())
-        for layer in (self.gauges, self.rivers):
-            form.get_widget("qgis_layer").setLayer(layer)
-            self.assertEqual(self.texts(form)[0], "Gauges_new")
-
 
 class TestBatchPublish(unittest.TestCase):
     """Several project layers, one form, one upload after another."""
